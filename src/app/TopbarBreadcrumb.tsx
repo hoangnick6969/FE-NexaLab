@@ -31,6 +31,7 @@ const text = defineText({
     settings: "Cài đặt tài khoản",
     notifications: "Thông báo",
     credits: "Tín dụng AI",
+    promptWorkspace: "Không gian prompt",
     admin: "Quản trị hệ thống",
     explore: "Khám phá",
     pagePath: "Đường dẫn trang",
@@ -63,6 +64,7 @@ const text = defineText({
     settings: "Account settings",
     notifications: "Notifications",
     credits: "AI credits",
+    promptWorkspace: "Prompt workspace",
     admin: "System administration",
     explore: "Explore",
     pagePath: "Page path",
@@ -211,6 +213,12 @@ export function TopbarBreadcrumb({
       return [
         { label: homeLabel, to: "/" },
         { label: t.credits, isCurrent: true },
+      ];
+    }
+    if (pathname === "/teacher/ai-workspace") {
+      return [
+        { label: homeLabel, to: "/" },
+        { label: t.promptWorkspace, isCurrent: true },
       ];
     }
     if (pathname === "/admin") {

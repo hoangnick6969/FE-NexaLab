@@ -122,6 +122,7 @@ const text = defineText({
     viewDraft: "Xem bản nháp",
     navLabel: "Điều hướng danh sách mục",
     filterLabel: "Bộ lọc trạng thái mục",
+    openPromptWorkspace: "Mở không gian prompt",
   },
   en: {
     eyebrow: "AI ASSISTANT · TEACHERS ONLY",
@@ -207,6 +208,7 @@ const text = defineText({
     viewDraft: "View draft",
     navLabel: "Item list navigation",
     filterLabel: "Item status filter",
+    openPromptWorkspace: "Open prompt workspace",
   },
 });
 
@@ -287,6 +289,16 @@ export function TeacherAiStudio({ classId, lessons, onMaterialized }: TeacherAiS
               </button>
             </div>
             <p className="tiny muted tai-studio-lead">{t.lead}</p>
+            <div>
+              <Link
+                className="secondary"
+                to={`/teacher/ai-workspace?class=${encodeURIComponent(classId)}`}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, minHeight: 36, marginTop: 6 }}
+              >
+                <Sparkles size={14} aria-hidden="true" />
+                <span>{t.openPromptWorkspace}</span>
+              </Link>
+            </div>
           </div>
 
           <form
