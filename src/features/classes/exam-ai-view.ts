@@ -94,6 +94,8 @@ export type DraftReview = {
 };
 export type ExamDraftJob = {
   id: string;
+  lessonId?: string;
+  createdAt?: string;
   status: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
   failureCode: string | null;
   requestedCount: number;

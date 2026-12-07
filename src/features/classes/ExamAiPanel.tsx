@@ -1,9 +1,11 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Check, RefreshCw, Sparkles } from "lucide-react";
+import { AlertTriangle, Check, Clock, RefreshCw, Sparkles } from "lucide-react";
 import { api, idempotencyKey, isApiError, mutate } from "../../lib/api";
 import { Badge, ErrorBox } from "../../components/ui";
+import { defineText, formatDateTime } from "../../i18n";
 import { AiQuotaMeter, isQuotaFull, useAiQuota } from "../ai-usage/AiQuota";
+import { quotaResetText } from "../ai-usage/quota-reset";
 import { Confirm } from "./class-ui";
 import {
   defaultForm, DEFAULTS, draftContent, draftReview, failureText, formProblems, isActive, levelTargets, LEVEL_LABEL, LEVELS, MAX_MCQ, MAX_WRITTEN,
@@ -20,6 +22,31 @@ const CREDIT_ERROR_CODES = ["AI_ESTIMATE_CHANGED", "AI_CREDITS_INSUFFICIENT"];
 const POLL_MS = 2_000;
 const SLOW_MS = 120_000;
 
+const RECENT_LIMIT = 5;
+
+const text = defineText({
+  vi: {
+    recent: "Yêu cầu gần đây",
+    recentHint: "Đề nháp AI của lớp này. Mở một yêu cầu để xem lại và nạp vào trình soạn đề.",
+    open: "Mở",
+    opened: "Đang xem",
+    status: { PENDING: "Đang chờ", RUNNING: "Đang soạn", SUCCEEDED: "Hoàn tất", FAILED: "Không thành công", CANCELLED: "Đã hủy" } as Record<string, string>,
+    types: { REGULAR_15M: "15 phút", MIDTERM_45M: "Giữa kỳ" } as Record<string, string>,
+    unknownLesson: "Bài học không còn trong lớp",
+    recentFailed: "Không tải được danh sách yêu cầu gần đây.",
+  },
+  en: {
+    recent: "Recent requests",
+    recentHint: "AI paper drafts of this class. Open one to review it and load it into the paper editor.",
+    open: "Open",
+    opened: "Viewing",
+    status: { PENDING: "Waiting", RUNNING: "Drafting", SUCCEEDED: "Done", FAILED: "Failed", CANCELLED: "Cancelled" },
+    types: { REGULAR_15M: "15 minutes", MIDTERM_45M: "Midterm" },
+    unknownLesson: "Lesson no longer in the class",
+    recentFailed: "The recent requests could not be loaded.",
+  },
+});
+
 type LabOption = { id: string; title: string; release: { id: string }; lessonIds: string[]; challenges: Array<{ id: string; objective?: string }> };
 
 /**
@@ -29,14 +56,24 @@ type LabOption = { id: string; title: string; release: { id: string }; lessonIds
  * (nothing is saved or published): the teacher reviews the levels, answers, rubric and points, then saves like any exam.
  */
 export default function ExamAiPanel({
-  classId, lessonId, lessonTitle, hasContent, onApply,
+  classId, lessonId, lessonTitle, hasContent, onApply, lessons = [], onLessonChange, openJobId, onOpenJob,
 }: {
   classId: string;
   lessonId: string;
   lessonTitle: string;
   hasContent: boolean;
   onApply: (content: DraftContent, suggestedTitle: string) => void;
+  /** Lessons of the class, to name the lesson of each recent request. */
+  lessons?: Array<{ id: string; title: string }>;
+  /** An opened job belongs to another lesson: the parent switches "Bài học liên kết" to it. */
+  onLessonChange?: (lessonId: string) => void;
+  /** Job named by the URL (`?examAiJob=`, e.g. from the prompt workspace); opened when it changes. */
+  openJobId?: string | null;
+  /** The panel opened or created a job: the parent keeps the URL in step so a reload shows it again. */
+  onOpenJob?: (jobId: string) => void;
 }) {
+  const t = text();
+  const sectionRef = useRef<HTMLElement>(null);
   const qc = useQueryClient();
   const [form, setForm] = useState<ExamAiForm>(() => defaultForm());
   const [jobId, setJobId] = useState<string | null>(null);
@@ -65,7 +102,9 @@ export default function ExamAiPanel({
       qc.setQueryData(["exam-draft-job", classId, job.id], job);
       qc.invalidateQueries({ queryKey: ["my-credits"] });
       qc.invalidateQueries({ queryKey: ["ai-quota"] });
+      qc.invalidateQueries({ queryKey: ["exam-draft-jobs", classId] });
       setJobId(job.id);
+      onOpenJob?.(job.id);
     },
     onError: (error) => { if (isApiError(error, "AI_QUOTA_EXCEEDED")) void quota.refetch(); },
   });
@@ -77,6 +116,35 @@ export default function ExamAiPanel({
     refetchInterval: (query) => (isActive(query.state.data) ? POLL_MS : false),
   });
   const data = job.data;
+  const recent = useQuery<{ items: ExamDraftJob[] }>({
+    queryKey: ["exam-draft-jobs", classId],
+    queryFn: () => api(`/classes/${classId}/ai-jobs?purpose=GENERATE_ASSESSMENT&limit=${RECENT_LIMIT}`),
+  });
+  const openJob = (id: string) => {
+    if (id === jobId) return;
+    setApplied(false);
+    setReplacing(null);
+    setSlow(false);
+    startedAt.current = Date.now();
+    setJobId(id);
+  };
+  // A job named by the URL (workspace "Mở trong trình soạn đề") opens here and scrolls into view.
+  // A job the panel opened itself (recent list, new request) is already current, so it neither reloads nor scrolls.
+  useEffect(() => {
+    if (!openJobId || openJobId === jobId) return;
+    openJob(openJobId);
+    const timer = window.setTimeout(() => sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+    return () => window.clearTimeout(timer);
+  }, [openJobId]);
+  // An opened job of another lesson or grade column brings the form in line, so the title and the editor match it.
+  useEffect(() => {
+    if (!data) return;
+    if (data.lessonId && data.lessonId !== lessonId) onLessonChange?.(data.lessonId);
+    if (data.assessmentType && data.assessmentType !== form.assessmentType) setForm((current) => ({ ...current, assessmentType: data.assessmentType!, ...DEFAULTS[data.assessmentType!] }));
+  }, [data?.id]);
+  useEffect(() => {
+    if (data && !isActive(data)) void qc.invalidateQueries({ queryKey: ["exam-draft-jobs", classId] });
+  }, [data?.id, data?.status]);
   useEffect(() => {
     if (!isActive(data)) return setSlow(false);
     const timer = setTimeout(() => setSlow(true), Math.max(0, SLOW_MS - (Date.now() - startedAt.current)));
@@ -108,7 +176,7 @@ export default function ExamAiPanel({
   };
 
   return (
-    <section className="panel exam-ai" aria-label="AI Gợi ý đề và biểu điểm">
+    <section ref={sectionRef} className="panel exam-ai" aria-label="AI Gợi ý đề và biểu điểm">
       <header className="exam-ai-head">
         <h4><Sparkles size={16} aria-hidden="true" /> AI Gợi ý đề &amp; biểu điểm</h4>
         <p className="tiny muted">
@@ -223,7 +291,7 @@ export default function ExamAiPanel({
               <AiCreditEstimate classId={classId} body={body} error={create.error} onChange={setCredit} />
             </Suspense>
           )}
-          <ErrorBox error={create.error && CREDIT_ERROR_CODES.some((code) => isApiError(create.error, code)) ? null : create.error} />
+          <ErrorBox error={create.error && CREDIT_ERROR_CODES.some((code) => isApiError(create.error, code)) ? null : quotaResetText(create.error) ?? create.error} />
           <div className="button-row">
             <button type="button" className="primary" disabled={blocked} onClick={() => create.mutate()}>
               <Sparkles size={15} aria-hidden="true" /> {create.isPending ? "Đang gửi…" : data && !isActive(data) ? "Soạn lại bản nháp khác" : "AI soạn đề nháp"}
@@ -290,6 +358,39 @@ export default function ExamAiPanel({
           <p className="tiny muted">AI chỉ gợi ý: thầy/cô chịu trách nhiệm về đáp án, biểu điểm và điểm từng câu trước khi giao bài.</p>
         </div>
       )}
+      {(recent.data?.items.length ?? 0) > 0 && (
+        <div className="exam-ai-recent">
+          <b className="tiny exam-ai-recent-title"><Clock size={14} aria-hidden="true" /> {t.recent}</b>
+          <p className="tiny muted">{t.recentHint}</p>
+          <ul>
+            {recent.data!.items.map((item) => {
+              const current = item.id === jobId;
+              const lesson = lessons.find((l) => l.id === item.lessonId)?.title ?? t.unknownLesson;
+              return (
+                <li key={item.id} className={current ? "is-current" : undefined}>
+                  <span className="tiny">
+                    {item.createdAt ? `${formatDateTime(item.createdAt)} · ` : ""}{lesson}
+                    {item.assessmentType ? ` · ${t.types[item.assessmentType] ?? item.assessmentType}` : ""} · {t.status[item.status] ?? item.status}
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary button-compact"
+                    aria-pressed={current}
+                    disabled={current}
+                    onClick={() => {
+                      openJob(item.id);
+                      onOpenJob?.(item.id);
+                    }}
+                  >
+                    {current ? t.opened : t.open}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+      {recent.isError && <p className="tiny muted" role="status">{t.recentFailed}</p>}
       {replacing && (
         <Confirm
           action="thay nội dung đang soạn bằng bản nháp AI"

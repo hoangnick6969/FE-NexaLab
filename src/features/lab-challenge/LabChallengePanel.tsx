@@ -21,6 +21,7 @@ import {
   type LabProposalCard,
 } from "./lab-challenge-api";
 import { droppedSummary, engineSummary, jobPhase, jobsForLesson, openProposals, paramRows, unavailableReason, type ChallengeParameters, type Unavailable } from "./lab-challenge-view";
+import { quotaResetText } from "../ai-usage/quota-reset";
 import "./lab-challenge.css";
 
 // Credit UI is loaded on demand, like every other Teacher AI screen, so this chunk carries no credit copy of its own.
@@ -185,6 +186,8 @@ type Props = {
   parameters?: ChallengeParameters;
   onApplied: (applied: ApplyResult["lesson"]) => void;
   onPreview: (lessonId: string) => void;
+  /** Open the panel on this job (prompt workspace deep link `/lessons?edit=&labJob=&labClass=`). */
+  focusJob?: { classId: string; jobId: string };
 };
 
 /**
@@ -195,7 +198,7 @@ type Props = {
  */
 export default function LabChallengeEntry(props: Props) {
   const t = text();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!props.focusJob);
   const reason = unavailableReason(props.lesson, props.meta, props.parameters);
   if (reason) return <p className="tiny muted lab-challenge-disabled" data-testid="lab-challenge-disabled">{t[REASON_COPY[reason]]}</p>;
   return (
@@ -217,12 +220,12 @@ const REASON_COPY: Record<Unavailable, "noModel" | "saveFirst" | "notDraft" | "n
   locked: "locked",
 };
 
-function LabChallengePanel({ lesson, parameters, onApplied, onPreview, onClose }: Props & { onClose: () => void }) {
+function LabChallengePanel({ lesson, parameters, onApplied, onPreview, onClose, focusJob }: Props & { onClose: () => void }) {
   const t = text();
   const qc = useQueryClient();
   const lessonId = lesson.id!;
   const classes = useQuery<ClassSummary[]>({ queryKey: ["classes", "ACTIVE"], queryFn: () => api("/classes?status=ACTIVE") });
-  const [classId, setClassId] = useState("");
+  const [classId, setClassId] = useState(focusJob?.classId ?? "");
   useEffect(() => {
     if (!classId && classes.data?.length) setClassId(classes.data[0].id);
   }, [classes.data, classId]);
@@ -230,7 +233,14 @@ function LabChallengePanel({ lesson, parameters, onApplied, onPreview, onClose }
   const recent = useQuery({ queryKey: ["lab-jobs", classId], queryFn: () => listLabJobs(classId), enabled: !!classId });
   const [count, setCount] = useState(3);
   const [instruction, setInstruction] = useState("");
-  const [jobId, setJobId] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(focusJob?.jobId ?? null);
+  const panelRef = useRef<HTMLElement>(null);
+  // Opened on a job from a deep link: bring the panel into view inside the editor.
+  useEffect(() => {
+    if (!focusJob) return;
+    const timer = window.setTimeout(() => panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 150);
+    return () => window.clearTimeout(timer);
+  }, []);
   const [credit, setCredit] = useState<CreditEstimateValue>();
   const creditBody = useMemo(
     () => (classId ? { purpose: "DRAFT_LAB_CHALLENGE" as const, lessonId, proposalCount: count, ...(instruction.trim() ? { instruction: instruction.trim() } : {}) } : null),
@@ -258,7 +268,7 @@ function LabChallengePanel({ lesson, parameters, onApplied, onPreview, onClose }
   const lessonJobs = jobsForLesson(recent.data?.items ?? [], lessonId).slice(0, 3);
 
   return (
-    <section className="lab-challenge-panel" aria-labelledby={`lab-title-${lessonId}`}>
+    <section ref={panelRef} className="lab-challenge-panel" aria-labelledby={`lab-title-${lessonId}`}>
       <div className="lab-challenge-head">
         <FlaskConical size={18} aria-hidden="true" />
         <div>
@@ -298,7 +308,7 @@ function LabChallengePanel({ lesson, parameters, onApplied, onPreview, onClose }
               <AiCreditEstimate classId={classId} body={creditBody as never} error={create.error} onChange={setCredit} />
             </Suspense>
           )}
-          <ErrorBox error={create.error && CREDIT_ERROR_CODES.some((code) => isApiError(create.error, code)) ? null : create.error} />
+          <ErrorBox error={create.error && CREDIT_ERROR_CODES.some((code) => isApiError(create.error, code)) ? null : quotaResetText(create.error) ?? create.error} />
           <button type="button" className="primary" disabled={create.isPending || !classId || quotaFull || creditWait || creditShort} onClick={() => create.mutate()}>
             <Sparkles size={15} aria-hidden="true" /> {create.isPending ? t.sending : t.request}
           </button>

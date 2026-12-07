@@ -291,6 +291,26 @@ export function TeacherClassResources({ classId, disabled, labOnly = false }: { 
   const [error, setError] = useState<unknown>(null);
   const [createdWarnings, setCreatedWarnings] = useState<QuestionDuplicateWarning[]>([]);
 
+  // `?examAiJob=<id>` (prompt workspace "Mở trong trình soạn đề"): open the EXAM form with that AI job in ExamAiPanel.
+  // Kept in the URL while the EXAM form is open, so a reload shows the same job; dropped when the kind changes.
+  const examAiJob = labOnly ? null : searchParams.get("examAiJob");
+  useEffect(() => {
+    if (!examAiJob) return;
+    setCreationMode("direct");
+    setIsFormOpen(true);
+    if (kind !== "EXAM") {
+      setKind("EXAM");
+      setSource(sample.EXAM);
+    }
+  }, [examAiJob]);
+  const setExamAiJob = (jobId: string | null) =>
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      if (jobId) next.set("examAiJob", jobId);
+      else next.delete("examAiJob");
+      return next;
+    }, { replace: true });
+
   // Dedicated Import state
   const [importKind, setImportKind] = useState<CsvKind>("STUDY_QUIZ");
   const [importTitle, setImportTitle] = useState("");
@@ -517,7 +537,7 @@ export function TeacherClassResources({ classId, disabled, labOnly = false }: { 
                 <div className="form-grid-2col">
                   <label className="field">
                     <span>{t.purpose}</span>
-                    <select disabled={labOnly} value={kind} onChange={(e) => { const next = e.target.value as Kind; setKind(next); setSource(sample[next]); }}>
+                    <select disabled={labOnly} value={kind} onChange={(e) => { const next = e.target.value as Kind; setKind(next); setSource(sample[next]); if (next !== "EXAM" && examAiJob) setExamAiJob(null); }}>
                       <option value="STUDY_QUIZ">{t.practiceQuiz}</option>
                       <option value="TEST">{t.testUnassigned}</option>
                       <option value="WRITTEN_TASK">{t.writtenTask}</option>
@@ -545,6 +565,10 @@ export function TeacherClassResources({ classId, disabled, labOnly = false }: { 
                       lessonId={lessonId}
                       lessonTitle={lessons.data?.lessons.find((lesson) => lesson.id === lessonId)?.title ?? ""}
                       hasContent={!!(source.questions?.length || source.prompts?.length || source.labs?.length)}
+                      lessons={lessons.data?.lessons ?? []}
+                      onLessonChange={setLessonId}
+                      openJobId={examAiJob}
+                      onOpenJob={setExamAiJob}
                       onApply={(draft, suggestedTitle) => {
                         setSource(draft as ResourceContent);
                         setTitle((current) => (current.trim() ? current : suggestedTitle.slice(0, 160)));

@@ -22,6 +22,7 @@ import { canMaterialize, decisionCounts, filterItems, type AiItemFilter } from "
 import { ErrorBox } from "../../components/ui";
 import { defineText, formatDateTime } from "../../i18n";
 import { AiQuotaMeter } from "../ai-usage/AiQuota";
+import { quotaResetText } from "../ai-usage/quota-reset";
 import {
   MAX_ITEMS,
   type AiDifficulty,
@@ -455,7 +456,7 @@ export function TeacherAiStudio({ classId, lessons, onMaterialized }: TeacherAiS
                 error={
                   create.error && CREDIT_ERROR_CODES.some((code) => isApiError(create.error, code))
                     ? null
-                    : create.error
+                    : quotaResetText(create.error) ?? create.error
                 }
               />
 

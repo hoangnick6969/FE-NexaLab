@@ -42,3 +42,9 @@
 .admin-grant-chip:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
 .admin-grant-success { display: grid; gap: 12px; justify-items: start; }
 .admin-grant-success .notice { margin: 0; width: 100%; }
+
+/* Shared "not enough credits" line (CreditShortNotice); tokens only, dark-theme safe. */
+.credit-short-notice { display: inline-flex; flex-wrap: wrap; align-items: center; column-gap: 8px; row-gap: 2px; }
+.credit-short-link { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; font-weight: 600; color: var(--brand-ink); text-decoration: underline; text-underline-offset: 2px; }
+.credit-short-link:hover { color: var(--text); }
+.credit-short-link:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; border-radius: 4px; }

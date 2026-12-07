@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
 import { isApiError } from "../../lib/api";
 import { Modal } from "../../components/ui";
 import { defineText, formatTime, getLocale } from "../../i18n";
+import { CreditShortNotice } from "../classes/TeacherAiPanel";
 import {
   failureText,
   isActiveStatus,
@@ -73,7 +74,6 @@ const text = defineText({
     send: "Gửi",
     sending: "Đang gửi…",
     confirmCredits: (credits: number, available: number) => `Câu hỏi này dùng khoảng ${credits} tín dụng · Số dư: ${available} tín dụng.`,
-    confirmShort: (credits: number, available: number) => `Không đủ tín dụng: cần ${credits}, còn ${available}. Nhờ quản trị viên cấp thêm.`,
     confirmChanged: (credits: number) => `Mức tín dụng ước tính đã đổi thành ${credits}. Thầy cô kiểm tra rồi xác nhận lại.`,
     confirmSend: "Xác nhận gửi",
     diffModalTitle: "So sánh thay đổi",
@@ -122,7 +122,6 @@ const text = defineText({
     send: "Send",
     sending: "Sending…",
     confirmCredits: (credits: number, available: number) => `This question uses about ${credits} credits · Balance: ${available} credits.`,
-    confirmShort: (credits: number, available: number) => `Not enough credits: ${credits} needed, ${available} left. Ask an administrator for more.`,
     confirmChanged: (credits: number) => `The estimated credits changed to ${credits}. Check them and confirm again.`,
     confirmSend: "Confirm and send",
     diffModalTitle: "Compare changes",
@@ -633,14 +632,27 @@ export function PromptChat({
         )}
         {sendError && (
           <div className="aiw-notice is-error" role="alert">
-            <span>{sendError.message}</span>
+            {sendError.short ? (
+              <Suspense fallback={<span>{sendError.message}</span>}>
+                <CreditShortNotice required={sendError.short.required} available={sendError.short.available} />
+              </Suspense>
+            ) : (
+              <span>{sendError.message}</span>
+            )}
           </div>
         )}
         {confirm && (
           <div className={`aiw-notice ${confirmShort ? "is-error" : "is-warning"}`} role="status">
             <span>
               <Coins size={14} aria-hidden="true" /> {t.confirmCredits(confirm.estimate.credits, confirm.estimate.available)}
-              {confirmShort && <> {t.confirmShort(confirm.estimate.credits, confirm.estimate.available)}</>}
+              {confirmShort && (
+                <>
+                  {" "}
+                  <Suspense fallback={null}>
+                    <CreditShortNotice required={confirm.estimate.credits} available={confirm.estimate.available} />
+                  </Suspense>
+                </>
+              )}
               {confirm.changed && <> {t.confirmChanged(confirm.estimate.credits)}</>}
             </span>
             <div className="aiw-notice-actions">

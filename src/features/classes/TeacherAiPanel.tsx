@@ -8,6 +8,7 @@ import { canMaterialize } from "./teacher-ai-view";
 import { Badge, ErrorBox, Modal } from "../../components/ui";
 import { defineText, formatDateTime } from "../../i18n";
 import { AiQuotaMeter } from "../ai-usage/AiQuota";
+import { quotaResetText } from "../ai-usage/quota-reset";
 import {
   decideAiItem,
   effectivePayload,
@@ -24,6 +25,8 @@ import {
 // TAI-05: credit UI is loaded on demand. This panel is also part of the shared class chunk, so it carries no credit copy.
 export const AiCreditEstimate = lazy(() => import("../credits/AiCreditEstimate"));
 export const AiJobCredits = lazy(() => import("../credits/AiJobCredits"));
+/** Shared "not enough credits" line with the /credits link; the AI workspace renders it through this on-demand loader. */
+export const CreditShortNotice = lazy(() => import("../credits/CreditShortNotice"));
 
 const text = defineText({
   vi: {
@@ -337,7 +340,7 @@ export function TeacherAiPanel({ classId, lessons, onMaterialized }: { classId: 
               <AiCreditEstimate classId={classId} body={creditBody} error={create.error} onChange={setCredit} />
             </Suspense>
           )}
-          <ErrorBox error={create.error && CREDIT_ERROR_CODES.some((code) => isApiError(create.error, code)) ? null : create.error} />
+          <ErrorBox error={create.error && CREDIT_ERROR_CODES.some((code) => isApiError(create.error, code)) ? null : quotaResetText(create.error) ?? create.error} />
           <div className="teacher-ai-submit">
             <button type="submit" className="primary" disabled={cannotGenerate}>
               <Sparkles size={15} aria-hidden="true" /> {create.isPending ? t.sending : t.generate}

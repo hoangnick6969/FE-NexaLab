@@ -86,3 +86,33 @@
 @media (max-width: 640px) {
   .exam-ai-grid-3 { grid-template-columns: 1fr; }
 }
+/* Recent GENERATE_ASSESSMENT requests of the class (open one to review it here). */
+.exam-ai-recent {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--fill-neutral-90);
+}
+.exam-ai-recent-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.exam-ai-recent p { margin: 2px 0 6px; }
+.exam-ai-recent ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.exam-ai-recent li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 4px 8px;
+  border-radius: 8px;
+}
+.exam-ai-recent li.is-current { background: var(--fill-neutral-97); }
+.exam-ai-recent .button-compact { min-height: 36px; }

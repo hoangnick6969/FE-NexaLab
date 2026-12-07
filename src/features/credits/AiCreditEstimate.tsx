@@ -7,6 +7,7 @@ import { isApiError } from "../../lib/api";
 import { defineText } from "../../i18n";
 import { ESTIMATE_DEBOUNCE_MS, estimateCredits, type CreditEstimate, type CreditEstimateBody } from "./credits-api";
 import { isShort } from "./credits-view";
+import CreditShortNotice from "./CreditShortNotice";
 import "./credits.css";
 
 const text = defineText({
@@ -16,9 +17,7 @@ const text = defineText({
     forSubmissions: (credits: number, count: number, available: number) => `≈ ${credits} tín dụng cho ${count} bài — còn ${available}`,
     ceiling: "Đây là mức tối đa. Bài không đủ điều kiện sẽ không bị tính, và phần chưa dùng được hoàn lại khi hoàn tất.",
     refundNote: "Phần chưa dùng được hoàn lại; yêu cầu thất bại hoặc bị hủy được hoàn lại toàn bộ.",
-    short: (credits: number, available: number) => `Không đủ tín dụng: cần ${credits}, còn ${available}. Nhờ quản trị viên cấp thêm.`,
     changed: (credits: number) => `Mức tín dụng ước tính đã đổi thành ${credits}. Thầy cô kiểm tra rồi bấm lại để xác nhận.`,
-    insufficient: (required: number, available: number) => `Không đủ tín dụng: cần ${required}, còn ${available}.`,
     history: "Xem lịch sử tín dụng",
   },
   en: {
@@ -27,9 +26,7 @@ const text = defineText({
     forSubmissions: (credits: number, count: number, available: number) => `≈ ${credits} credits for ${count} submissions — ${available} left`,
     ceiling: "This is the most it can cost. Submissions that are skipped are not charged, and the unused part is returned when it finishes.",
     refundNote: "The unused part is returned; a failed or cancelled request is refunded in full.",
-    short: (credits: number, available: number) => `Not enough credits: ${credits} needed, ${available} left. Ask an administrator for more.`,
     changed: (credits: number) => `The estimated credits changed to ${credits}. Check it and press the button again to confirm.`,
-    insufficient: (required: number, available: number) => `Not enough credits: ${required} needed, ${available} left.`,
     history: "View credit history",
   },
 });
@@ -89,11 +86,12 @@ export default function AiCreditEstimate({
           : t.calculating}
       </p>
       {current && <p className="tiny muted">{body?.purpose === "ASSESS_SUBMISSION" ? t.ceiling : t.refundNote}</p>}
-      {current && isShort(current) && <p className="tiny warning-text" role="alert">{t.short(current.credits, current.available)}</p>}
+      {current && isShort(current) && !refusal && <p className="tiny warning-text" role="alert"><CreditShortNotice required={current.credits} available={current.available} /></p>}
       {changed !== undefined && <p className="notice warning-text" role="alert">{t.changed(changed)}</p>}
-      {refusal && <p className="notice warning-text" role="alert">{t.insufficient(refusal.required ?? 0, refusal.available ?? 0)}</p>}
+      {refusal && <p className="notice warning-text" role="alert"><CreditShortNotice required={refusal.required ?? 0} available={refusal.available ?? 0} /></p>}
       <ErrorBox error={query.error} />
-      <Link className="tiny" to="/credits">{t.history}</Link>
+      {/* The shortfall line already links to /credits. */}
+      {!(current && isShort(current)) && !refusal && <Link className="tiny" to="/credits">{t.history}</Link>}
     </div>
   );
 }

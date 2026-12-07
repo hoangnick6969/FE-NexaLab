@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
@@ -17,6 +17,8 @@ import {
 import { Modal } from "../../components/ui";
 import { isApiError } from "../../lib/api";
 import { defineText, getLocale } from "../../i18n";
+import { quotaResetText } from "../ai-usage/quota-reset";
+import { CreditShortNotice } from "../classes/TeacherAiPanel";
 import { PromptChat } from "./PromptChat";
 import { MAX_EDITOR_TABS, PromptEditor, buildResolveCtx, isTabDirty, type LintFinding } from "./PromptEditor";
 import { PromptLibrary } from "./PromptLibrary";
@@ -131,7 +133,6 @@ const text = defineText({
     confirmRunLead: "Có lưu ý khi kiểm tra nội dung. Thầy cô vẫn muốn tiếp tục chạy với bài học đã chọn?",
     confirmRunCreditsLead: "Lần chạy này dùng tín dụng AI. Phần chưa dùng được hoàn lại; yêu cầu thất bại hoặc bị hủy được hoàn lại toàn bộ.",
     confirmRunCredits: (credits: number, available: number) => `Ước tính: ${credits} tín dụng · Số dư hiện tại: ${available} tín dụng`,
-    confirmRunShort: (credits: number, available: number) => `Không đủ tín dụng: cần ${credits}, còn ${available}. Nhờ quản trị viên cấp thêm.`,
     confirmRunChanged: (credits: number) => `Mức tín dụng ước tính đã đổi thành ${credits}. Thầy cô kiểm tra rồi bấm lại để xác nhận.`,
     confirmRunBtn: "Tiếp tục chạy",
     cancel: "Hủy",
@@ -182,7 +183,6 @@ const text = defineText({
     confirmRunLead: "There are content check warnings. Continue running with the selected lesson?",
     confirmRunCreditsLead: "This run uses AI credits. The unused part is returned; a failed or cancelled request is refunded in full.",
     confirmRunCredits: (credits: number, available: number) => `Estimate: ${credits} credits · Current balance: ${available} credits`,
-    confirmRunShort: (credits: number, available: number) => `Not enough credits: ${credits} needed, ${available} left. Ask an administrator for more.`,
     confirmRunChanged: (credits: number) => `The estimated credits changed to ${credits}. Check it and press the button again to confirm.`,
     confirmRunBtn: "Run anyway",
     cancel: "Cancel",
@@ -778,7 +778,9 @@ export default function AiWorkspacePage() {
   );
 
   const activeRun = activeTab ? runsByTab[activeTab.tabId] ?? null : null;
-  const activeRunError = activeTab && runError?.tabId === activeTab.tabId ? runError.error : null;
+  const activeRunErrorRaw = activeTab && runError?.tabId === activeTab.tabId ? runError.error : null;
+  // 429 with a reset time reads "Hết lượt hôm nay. Có lượt mới lúc …"; anything else keeps the API message.
+  const activeRunError = quotaResetText(activeRunErrorRaw) ?? activeRunErrorRaw;
   const confirmShort = !!runConfirm?.estimate.enabled && runConfirm.estimate.available < runConfirm.estimate.credits;
 
   return (
@@ -1322,7 +1324,9 @@ export default function AiWorkspacePage() {
                 </p>
                 {confirmShort && (
                   <p className="aiw-notice is-error" role="alert">
-                    {t.confirmRunShort(runConfirm.estimate.credits, runConfirm.estimate.available)}
+                    <Suspense fallback={null}>
+                      <CreditShortNotice required={runConfirm.estimate.credits} available={runConfirm.estimate.available} />
+                    </Suspense>
                   </p>
                 )}
                 {runConfirm.changed && (

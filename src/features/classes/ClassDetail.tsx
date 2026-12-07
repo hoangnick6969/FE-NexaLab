@@ -105,6 +105,8 @@ export function ClassDetail({ classroom }: { classroom: ClassSummary }) {
     next.set("tab", tab);
     // aiJob belongs to the AI tab; keeping it on another tab would trip the old-link redirect below.
     if (tab !== "ai") next.delete("aiJob");
+    // examAiJob opens an AI exam draft in the resources form; it means nothing on another tab.
+    if (tab !== "resources") next.delete("examAiJob");
     setSearchParams(next);
   };
   return (

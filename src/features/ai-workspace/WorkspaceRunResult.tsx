@@ -1,7 +1,9 @@
 import { Suspense } from "react";
 import { Link } from "react-router-dom";
-import { AlertTriangle, Check, CheckCircle2, RefreshCw } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { AlertTriangle, Check, CheckCircle2, Info, PencilRuler, RefreshCw } from "lucide-react";
 import { ErrorBox } from "../../components/ui";
+import { api, useAuth } from "../../lib/api";
 import { defineText, formatDateTime } from "../../i18n";
 import { AiJobCredits, AiReviewItem, MaterializeDialog, StatusBadge } from "../classes/TeacherAiPanel";
 import { useAiJob, useAiReview } from "../classes/teacher-ai-hooks";
@@ -10,6 +12,7 @@ import type { AiJobView } from "../classes/teacher-ai-api";
 import { failureText as assessmentFailureText, type ExamDraftJob } from "../classes/exam-ai-view";
 import type { LabJobView } from "../lab-challenge/lab-challenge-api";
 import type { TabRun, WorkspaceLesson } from "./workspace-body";
+import { examEditorLink, labLessonEditability, lessonEditorLink, type LessonEditability } from "./workspace-apply";
 import "../classes/teacher-operations.css";
 import "../classes/teacher-ai-studio.css";
 
@@ -42,13 +45,22 @@ const text = defineText({
     done: (title: string) => `Đã tạo bản nháp “${title}” trong Tài nguyên lớp.`,
     alreadyDone: "Bản nháp đã được tạo từ yêu cầu này.",
     viewDraft: "Xem bản nháp",
+    // totals are POINTS per section (server review.totals), not question counts.
     assessmentReady: (mcq: number, written: number, lab: number, points: string) =>
-      `Đề nháp đã sẵn sàng: ${mcq} câu trắc nghiệm, ${written} câu tự luận${lab ? `, ${lab} câu Lab` : ""} · ${points} điểm.`,
-    assessmentWhere: "Đề nháp chưa được lưu. Để đưa vào một đề kiểm tra, mở lớp > Tài nguyên lớp > tạo Đề kiểm tra và dùng “AI Gợi ý đề & biểu điểm”.",
+      `Đề nháp đã sẵn sàng · ${points} điểm: trắc nghiệm ${mcq} điểm, tự luận ${written} điểm${lab ? `, Lab ${lab} điểm` : ""}.`,
+    assessmentWhere: "Đề nháp chưa được lưu. Trình soạn đề của lớp mở sẵn yêu cầu này: thầy cô xem lại, nạp vào đề rồi bấm Lưu nháp.",
+    openExamEditor: "Mở trong trình soạn đề",
     labReady: (n: number) => `AI đề xuất ${n} thử thách đã được hệ thống kiểm tra.`,
-    labWhere: "Duyệt và áp dụng đề xuất trong trình soạn bài học (mục “Gợi ý thử thách bằng AI”, danh sách yêu cầu gần đây).",
+    labWhere: "Trình soạn bài học mở sẵn yêu cầu này: thầy cô so sánh các đề xuất rồi áp dụng một đề xuất vào bài.",
+    openLessonEditor: "Mở trong trình soạn bài học",
+    checkingLesson: "Đang kiểm tra bài học…",
+    lessonBlocked: {
+      missing: "Bài học của yêu cầu này không có trong thư viện của thầy cô, nên không mở được trình soạn bài học.",
+      not_owner: "Đề xuất chỉ áp dụng được vào bài học riêng của thầy cô. Hãy tạo bản sao bài này trong Thư viện bài học rồi gửi lại yêu cầu cho bản sao.",
+      not_private: "Bài dùng chung không sửa trực tiếp. Hãy tạo bản riêng trong Thư viện bài học rồi gửi lại yêu cầu cho bản riêng.",
+      not_draft: "Đề xuất chỉ áp dụng được vào bản nháp. Bài này đã xuất bản hoặc lưu trữ; hãy tạo bản sao rồi gửi lại yêu cầu cho bản sao.",
+    } as Record<Exclude<LessonEditability, "editable">, string>,
     labFailed: "Không đề xuất được thử thách. Thử lại sau.",
-    openClass: "Mở lớp",
     question: (n: number) => `Câu ${n}`,
     proposal: (n: number) => `Đề xuất ${n}`,
   },
@@ -81,12 +93,20 @@ const text = defineText({
     alreadyDone: "A draft was already created from this request.",
     viewDraft: "View draft",
     assessmentReady: (mcq: number, written: number, lab: number, points: string) =>
-      `Draft paper ready: ${mcq} multiple-choice, ${written} written${lab ? `, ${lab} Lab` : ""} · ${points} points.`,
-    assessmentWhere: "The draft is not saved. To use it in a test, open the class > Class resources > create a Test and use the AI paper suggestion.",
+      `Draft paper ready · ${points} points: multiple-choice ${mcq}, written ${written}${lab ? `, Lab ${lab}` : ""} points.`,
+    assessmentWhere: "The draft is not saved. The class paper editor opens with this request: review it, load it into the paper and press Save draft.",
+    openExamEditor: "Open in the paper editor",
     labReady: (n: number) => `The AI proposed ${n} challenges verified by the system.`,
-    labWhere: "Review and apply a proposal in the lesson editor (AI challenge suggestions, recent requests).",
+    labWhere: "The lesson editor opens with this request: compare the proposals and apply one to the lesson.",
+    openLessonEditor: "Open in the lesson editor",
+    checkingLesson: "Checking the lesson…",
+    lessonBlocked: {
+      missing: "The lesson of this request is not in your library, so the lesson editor cannot open it.",
+      not_owner: "Proposals only apply to your own lessons. Make a copy of this lesson in the Lesson library and send the request again for the copy.",
+      not_private: "A shared lesson cannot be edited directly. Make a private copy in the Lesson library and send the request again for it.",
+      not_draft: "Proposals only apply to drafts. This lesson is published or archived; make a copy and send the request again for the copy.",
+    } as Record<Exclude<LessonEditability, "editable">, string>,
     labFailed: "No challenge could be proposed. Try again later.",
-    openClass: "Open class",
     question: (n: number) => `Question ${n}`,
     proposal: (n: number) => `Proposal ${n}`,
   },
@@ -148,7 +168,7 @@ export function WorkspaceRunResult({ run, lessons }: { run: TabRun; lessons: Wor
 
       {data?.status === "SUCCEEDED" && run.purpose === "GENERATE_RESOURCE" && <ResourceReview classId={run.classId} job={data} />}
       {data?.status === "SUCCEEDED" && run.purpose === "GENERATE_ASSESSMENT" && <AssessmentSummary classId={run.classId} job={data as unknown as ExamDraftJob} />}
-      {data?.status === "SUCCEEDED" && run.purpose === "DRAFT_LAB_CHALLENGE" && <LabSummary job={data as unknown as LabJobView} />}
+      {data?.status === "SUCCEEDED" && run.purpose === "DRAFT_LAB_CHALLENGE" && <LabSummary run={run} job={data as unknown as LabJobView} />}
     </div>
   );
 }
@@ -242,16 +262,31 @@ function AssessmentSummary({ classId, job }: { classId: string; job: ExamDraftJo
           ))}
         </div>
       )}
-      <p className="tiny muted">
-        {t.assessmentWhere} <Link to={`/classes/${encodeURIComponent(classId)}?tab=resources`}>{t.openClass}</Link>
-      </p>
+      <div className="aiw-open-editor">
+        <Link className="primary aiw-open-editor-btn" to={examEditorLink(classId, job.id)}>
+          <PencilRuler size={15} aria-hidden="true" /> {t.openExamEditor}
+        </Link>
+        <p className="tiny muted">{t.assessmentWhere}</p>
+      </div>
     </div>
   );
 }
 
-function LabSummary({ job }: { job: LabJobView }) {
+/** Lesson rows of GET /lessons, under the same cache key as the lesson library (Lessons.tsx). */
+type LessonRow = { id: string; authorId?: string | null; scope?: string | null; status?: string | null };
+
+function LabSummary({ run, job }: { run: TabRun; job: LabJobView }) {
   const t = text();
   const proposals = job.proposals ?? [];
+  const userId = useAuth((s) => s.user?.id);
+  const lessons = useQuery({ queryKey: ["lessons"], queryFn: () => api<LessonRow[]>("/lessons") });
+  const lessonId = job.lessonId ?? run.lessonId;
+  // Unknown (list failed): offer the link anyway; the lesson editor states its own reason when it cannot apply.
+  const editability: LessonEditability | null = lessons.data
+    ? labLessonEditability(lessons.data.find((l) => l.id === lessonId), userId)
+    : lessons.isError
+      ? "editable"
+      : null;
   return (
     <div className="aiw-result-content">
       <p className="tiny">{t.labReady(proposals.length)}</p>
@@ -267,7 +302,20 @@ function LabSummary({ job }: { job: LabJobView }) {
           ))}
         </div>
       )}
-      <p className="tiny muted">{t.labWhere}</p>
+      {editability === null && <p className="tiny muted" role="status">{t.checkingLesson}</p>}
+      {editability === "editable" && (
+        <div className="aiw-open-editor">
+          <Link className="primary aiw-open-editor-btn" to={lessonEditorLink(lessonId, job.classId ?? run.classId, job.id)}>
+            <PencilRuler size={15} aria-hidden="true" /> {t.openLessonEditor}
+          </Link>
+          <p className="tiny muted">{t.labWhere}</p>
+        </div>
+      )}
+      {editability && editability !== "editable" && (
+        <p className="aiw-notice is-warning" role="status">
+          <Info size={14} aria-hidden="true" /> <span>{t.lessonBlocked[editability]}</span>
+        </p>
+      )}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { idempotencyKey, isApiError } from "../../lib/api";
 import { defineText, getLocale } from "../../i18n";
+import { quotaResetText } from "../ai-usage/quota-reset";
 import {
   archivePrompt,
   askThreadQuestion,
@@ -477,6 +478,8 @@ export type ChatErrorInfo = {
   range?: { start: number; end: number };
   /** AI_ESTIMATE_CHANGED: the server's new estimate. */
   credits?: number;
+  /** AI_CREDITS_INSUFFICIENT: the shortfall, shown with the shared notice (link to /credits). */
+  short?: { required: number; available: number };
 };
 
 export function describeChatError(error: unknown): ChatErrorInfo | null {
@@ -503,11 +506,13 @@ export function describeChatError(error: unknown): ChatErrorInfo | null {
     case "AI_PROVIDER_NOT_CONFIGURED":
       return { code: error.code, message: t.providerOff };
     case "AI_QUOTA_EXCEEDED":
-      return { code: error.code, message: t.quotaExceeded };
+      return { code: error.code, message: quotaResetText(error) ?? t.quotaExceeded };
     case "AI_ESTIMATE_CHANGED":
       return { code: error.code, message: t.estimateChanged, credits: num(details.credits) };
-    case "AI_CREDITS_INSUFFICIENT":
-      return { code: error.code, message: t.creditsShort(num(details.required) ?? 0, num(details.available) ?? 0) };
+    case "AI_CREDITS_INSUFFICIENT": {
+      const short = { required: num(details.required) ?? 0, available: num(details.available) ?? 0 };
+      return { code: error.code, message: t.creditsShort(short.required, short.available), short };
+    }
     case "IDEMPOTENCY_KEY_REUSED":
       return { code: error.code, message: t.keyReused };
     case "CLASS_ARCHIVED":

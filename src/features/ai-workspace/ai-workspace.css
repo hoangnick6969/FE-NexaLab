@@ -1765,3 +1765,22 @@
     z-index: 65;
   }
 }
+
+/* "Mở trong trình soạn đề / bài học": the run is applied in its own editor (WorkspaceRunResult). */
+.aiw-open-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.aiw-open-editor p { margin: 0; flex: 1 1 220px; }
+.aiw-open-editor-btn {
+  min-height: 36px;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+}
+.aiw-open-editor-btn:focus-visible {
+  outline: 2px solid var(--line-focus);
+  outline-offset: 2px;
+}
