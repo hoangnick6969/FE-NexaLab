@@ -2,77 +2,129 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   ArrowRight,
+  Coins,
   GitCompareArrows,
   MessageSquarePlus,
+  Pencil,
   RefreshCw,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from "lucide-react";
+import { isApiError } from "../../lib/api";
 import { Modal } from "../../components/ui";
-import { defineText, formatTime } from "../../i18n";
+import { defineText, formatTime, getLocale } from "../../i18n";
 import {
-  computeLineDiff,
+  failureText,
+  isActiveStatus,
+  messageDisplay,
+  pickActiveThread,
+  PROMPT_DRAFT_MAX,
+  promptDraftFor,
+  QUESTION_MAX,
+  questionBefore,
+  THREAD_TITLE_MAX,
+  type ThreadMessage,
+} from "./chat-view";
+import type { RunCreditEstimate } from "./workspace-api";
+import { computeLineDiff, isSystemPromptId } from "./workspace-body";
+import {
+  describeChatError,
+  estimateQuestion,
   useAskQuestion,
   useCancelQuestion,
   useCreateThread,
+  useDeleteAllThreads,
+  useDeleteThread,
+  useRenameThread,
   useThread,
   useThreads,
-  type ThreadMessage,
-} from "./workspace-mocks";
-
-const PENDING_TIMEOUT_MS = 6 * 60 * 1000;
-const MAX_CHAT_CHARS = 2000;
+  type AskQuestionInput,
+  type ChatErrorInfo,
+} from "./workspace-hooks";
 
 const text = defineText({
   vi: {
     title: "Hỏi đáp AI",
-    threadSelectLabel: "Chọn cuộc trò chuyện",
-    newThread: "Cuộc trò chuyện mới",
+    threadSelectLabel: "Chọn cuộc hỏi đáp",
+    newThreadOption: "Cuộc hỏi đáp mới",
+    newThread: "Cuộc hỏi đáp mới",
+    renameThread: "Đổi tên cuộc hỏi đáp",
+    deleteThread: "Xoá cuộc hỏi đáp",
+    deleteAll: "Xoá toàn bộ hỏi đáp",
+    emptyNew: "Đặt câu hỏi để nhờ AI góp ý prompt. Câu hỏi đầu tiên sẽ mở một cuộc hỏi đáp mới cho lớp và bài học đang chọn.",
     emptyMessages: "Đặt câu hỏi để nhờ AI góp ý cải thiện prompt hiện tại.",
+    loadingMessages: "Đang tải cuộc hỏi đáp…",
+    needContext: "Chọn lớp và bài học ở thanh trên để bắt đầu hỏi đáp.",
+    otherLesson: "Cuộc hỏi đáp này gắn với lớp hoặc bài học khác bài đang chọn; AI trả lời theo bài học lúc mở cuộc hỏi đáp.",
     teacherLabel: "Thầy cô",
     aiLabel: "Trợ lý AI",
     pendingText: "Đang tạo câu trả lời…",
     cancelPending: "Huỷ",
-    expiredPendingError: "Yêu cầu chờ quá 6 phút không phản hồi. Vui lòng thử lại.",
-    defaultFailedError: "Không nhận được phản hồi từ AI.",
     retry: "Hỏi lại",
     viewDiff: "Xem khác biệt",
     insertToPrompt: "Chèn vào prompt",
     suggestedPreviewLabel: "Đề xuất prompt mới",
     attachPrompt: "Đính kèm prompt hiện tại",
+    attachTruncated: `Chỉ ${PROMPT_DRAFT_MAX} ký tự đầu của prompt được gửi kèm.`,
     composerPlaceholder: "Hỏi AI cách chỉnh sửa prompt… (Enter để gửi, Shift+Enter xuống dòng)",
-    charCount: (n: number) => `${n}/2000`,
+    charCount: (n: number) => `${n}/${QUESTION_MAX}`,
     send: "Gửi",
     sending: "Đang gửi…",
+    confirmCredits: (credits: number, available: number) => `Câu hỏi này dùng khoảng ${credits} tín dụng · Số dư: ${available} tín dụng.`,
+    confirmShort: (credits: number, available: number) => `Không đủ tín dụng: cần ${credits}, còn ${available}. Nhờ quản trị viên cấp thêm.`,
+    confirmChanged: (credits: number) => `Mức tín dụng ước tính đã đổi thành ${credits}. Thầy cô kiểm tra rồi xác nhận lại.`,
+    confirmSend: "Xác nhận gửi",
     diffModalTitle: "So sánh thay đổi",
     diffBeforeLabel: "Prompt hiện tại",
     diffAfterLabel: "Đề xuất từ AI",
     diffNote: "Chèn sẽ thay nội dung trong khung soạn và đánh dấu chưa lưu (không tự động lưu).",
-    cancel: "Hủy",
+    cancel: "Huỷ",
     confirmInsert: "Xác nhận chèn vào prompt",
     readOnlyHint: "Mẫu hệ thống chỉ đọc. Nhân bản prompt trước khi chèn gợi ý.",
+    renameLabel: "Tên cuộc hỏi đáp",
+    saveName: "Lưu tên",
+    deleteTitle: "Xoá cuộc hỏi đáp?",
+    deleteDesc: (title: string) =>
+      `Xoá “${title}” cùng mọi tin nhắn. Câu trả lời đang chờ (nếu có) sẽ bị huỷ và hoàn tín dụng. Không thể hoàn tác.`,
+    deleteConfirm: "Xoá cuộc hỏi đáp",
+    deleteAllTitle: "Xoá toàn bộ hỏi đáp?",
+    deleteAllDesc:
+      "Xoá tất cả cuộc hỏi đáp của thầy cô, ở mọi prompt và mọi bài học. Câu trả lời đang chờ sẽ bị huỷ và hoàn tín dụng. Không thể hoàn tác.",
+    deleteAllConfirm: "Xoá toàn bộ",
   },
   en: {
     title: "AI Q&A",
     threadSelectLabel: "Select conversation",
+    newThreadOption: "New conversation",
     newThread: "New conversation",
+    renameThread: "Rename conversation",
+    deleteThread: "Delete conversation",
+    deleteAll: "Delete all Q&A",
+    emptyNew: "Ask AI for feedback on your prompt. The first question starts a new conversation for the selected class and lesson.",
     emptyMessages: "Ask AI how to refine or strengthen the current prompt.",
+    loadingMessages: "Loading conversation…",
+    needContext: "Choose a class and a lesson in the bar above to start asking.",
+    otherLesson: "This conversation belongs to another class or lesson than the selected one; AI answers for the lesson it was started with.",
     teacherLabel: "Teacher",
     aiLabel: "AI Assistant",
     pendingText: "Generating answer…",
     cancelPending: "Cancel",
-    expiredPendingError: "Request timed out after 6 minutes. Please retry.",
-    defaultFailedError: "Failed to get a response from AI.",
     retry: "Ask again",
     viewDiff: "View diff",
     insertToPrompt: "Insert into prompt",
     suggestedPreviewLabel: "Suggested prompt",
     attachPrompt: "Attach current prompt",
+    attachTruncated: `Only the first ${PROMPT_DRAFT_MAX} characters of the prompt are attached.`,
     composerPlaceholder: "Ask AI how to improve this prompt… (Enter to send, Shift+Enter for newline)",
-    charCount: (n: number) => `${n}/2000`,
+    charCount: (n: number) => `${n}/${QUESTION_MAX}`,
     send: "Send",
     sending: "Sending…",
+    confirmCredits: (credits: number, available: number) => `This question uses about ${credits} credits · Balance: ${available} credits.`,
+    confirmShort: (credits: number, available: number) => `Not enough credits: ${credits} needed, ${available} left. Ask an administrator for more.`,
+    confirmChanged: (credits: number) => `The estimated credits changed to ${credits}. Check them and confirm again.`,
+    confirmSend: "Confirm and send",
     diffModalTitle: "Compare changes",
     diffBeforeLabel: "Current prompt",
     diffAfterLabel: "AI suggestion",
@@ -80,6 +132,16 @@ const text = defineText({
     cancel: "Cancel",
     confirmInsert: "Confirm insert into prompt",
     readOnlyHint: "System template is read-only. Duplicate it first to apply suggestions.",
+    renameLabel: "Conversation name",
+    saveName: "Save name",
+    deleteTitle: "Delete conversation?",
+    deleteDesc: (title: string) =>
+      `Delete “${title}” and all of its messages. An answer in progress is cancelled and its credits refunded. This cannot be undone.`,
+    deleteConfirm: "Delete conversation",
+    deleteAllTitle: "Delete all Q&A?",
+    deleteAllDesc:
+      "Delete all of your conversations, for every prompt and lesson. Answers in progress are cancelled and refunded. This cannot be undone.",
+    deleteAllConfirm: "Delete all",
   },
 });
 
@@ -148,15 +210,21 @@ function PlainFormattedText({ content }: { content: string }) {
   return <div className="aiw-msg-content">{blocks}</div>;
 }
 
-export function isPendingExpired(msg: ThreadMessage, nowMs = Date.now()): boolean {
-  if (msg.status !== "PENDING") return false;
-  const created = Date.parse(msg.createdAt);
-  if (Number.isNaN(created)) return false;
-  return nowMs - created > PENDING_TIMEOUT_MS;
-}
+/** A question waiting for the teacher to confirm its credit estimate. */
+type PendingConfirm = {
+  input: AskQuestionInput;
+  estimate: RunCreditEstimate;
+  changed: boolean;
+  /** The raw composer text it came from (cleared on success), or null for "Hỏi lại". */
+  composerText: string | null;
+};
 
 export interface PromptChatProps {
+  /** Active editor tab's prompt id (a system template id counts as "no prompt"). */
   promptId: string | null;
+  /** Context bar: a new thread is bound to this class and lesson. */
+  classId: string;
+  lessonId: string;
   selectedThreadId: string | null;
   onSelectThread: (threadId: string | null) => void;
   currentPromptBody: string;
@@ -166,6 +234,8 @@ export interface PromptChatProps {
 
 export function PromptChat({
   promptId,
+  classId,
+  lessonId,
   selectedThreadId,
   onSelectThread,
   currentPromptBody,
@@ -173,34 +243,75 @@ export function PromptChat({
   onApplySuggestedPrompt,
 }: PromptChatProps) {
   const t = text();
-  const threadsQuery = useThreads(promptId);
-  const threads = threadsQuery.data ?? [];
+  const locale = getLocale() === "en" ? "en" : "vi";
+  const ownPromptId = promptId && !isSystemPromptId(promptId) ? promptId : null;
 
-  const activeThreadId = useMemo(() => {
-    if (selectedThreadId && threads.some((th) => th.id === selectedThreadId)) {
-      return selectedThreadId;
-    }
-    return threads[0]?.id ?? null;
-  }, [selectedThreadId, threads]);
+  const threadsQuery = useThreads(ownPromptId);
+  const threads = useMemo(() => threadsQuery.data ?? [], [threadsQuery.data]);
+  /** "Cuộc hỏi đáp mới" chosen: no thread until the first question creates one. */
+  const [forceNew, setForceNew] = useState(false);
+  const activeThreadId = forceNew ? null : pickActiveThread(threads, selectedThreadId, classId, lessonId);
+  const activeThread = threads.find((th) => th.id === activeThreadId) ?? null;
+  const boundElsewhere = !!activeThread && (activeThread.classId !== classId || activeThread.lessonId !== lessonId);
 
   const threadQuery = useThread(activeThreadId);
-  const askMutation = useAskQuestion(activeThreadId);
-  const cancelMutation = useCancelQuestion(activeThreadId);
-  const createThreadMutation = useCreateThread();
+  const askMutation = useAskQuestion();
+  const cancelMutation = useCancelQuestion();
+  const createThreadMutation = useCreateThread({ classId, lessonId, promptId: ownPromptId });
+  const renameMutation = useRenameThread();
+  const deleteMutation = useDeleteThread();
+  const deleteAllMutation = useDeleteAllThreads();
 
   const [draft, setDraft] = useState("");
   const [attachPrompt, setAttachPrompt] = useState(true);
   const [diffPrompt, setDiffPrompt] = useState<string | null>(null);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [preparing, setPreparing] = useState(false);
+  const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
+  const [sendError, setSendError] = useState<ChatErrorInfo | null>(null);
+  const [actionError, setActionError] = useState<ChatErrorInfo | null>(null);
+  const [renameValue, setRenameValue] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteAllOpen, setDeleteAllOpen] = useState(false);
+  const [modalError, setModalError] = useState<ChatErrorInfo | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Periodically check pending expiry (every 15s)
+  // Re-evaluate the 6-minute rule every 15 s.
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 15_000);
     return () => window.clearInterval(id);
   }, []);
 
-  const messages = threadQuery.data?.messages ?? [];
+  // A different class or lesson in the context bar starts from that lesson's threads again.
+  const binding = `${classId}|${lessonId}`;
+  const prevBinding = useRef(binding);
+  useEffect(() => {
+    const prev = prevBinding.current;
+    prevBinding.current = binding;
+    if (prev === binding) return;
+    setForceNew(false);
+    // Skip the first fill-in of the context bar (class or lesson still empty) so a ?thread= link survives the load.
+    if (!prev.startsWith("|") && !prev.endsWith("|")) onSelectThread(null);
+  }, [binding]);
+  useEffect(() => {
+    setForceNew(false);
+  }, [ownPromptId]);
+  useEffect(() => {
+    setConfirm(null);
+    setSendError(null);
+    setActionError(null);
+  }, [activeThreadId, ownPromptId]);
+
+  // A thread deleted elsewhere: refresh the list and fall back to another thread.
+  const threadGone = isApiError(threadQuery.error, "THREAD_NOT_FOUND");
+  useEffect(() => {
+    if (!threadGone) return;
+    onSelectThread(null);
+    void threadsQuery.refetch();
+  }, [threadGone]);
+
+  const messages: ThreadMessage[] = useMemo(() => threadQuery.data?.messages ?? [], [threadQuery.data]);
 
   useEffect(() => {
     if (listRef.current) {
@@ -208,28 +319,120 @@ export function PromptChat({
     }
   }, [messages.length, activeThreadId]);
 
-  const findPreviousTeacherQuestion = (msgIndex: number): string => {
-    for (let i = msgIndex - 1; i >= 0; i--) {
-      if (messages[i].role === "TEACHER") return messages[i].content;
+  const busy = preparing || askMutation.isPending || createThreadMutation.isPending;
+  const canCreate = Boolean(classId && lessonId);
+  const canAsk = !threadsQuery.isPending && (activeThreadId ? true : canCreate);
+
+  /** Select the reported range in the composer (offsets are in the trimmed question the server checked). */
+  const highlightQuestion = (info: ChatErrorInfo | null, composerText: string | null) => {
+    if (!info?.range || info.field !== "question" || composerText === null) return;
+    const el = inputRef.current;
+    if (!el || el.value !== composerText) return;
+    const offset = composerText.length - composerText.trimStart().length;
+    el.focus();
+    el.setSelectionRange(info.range.start + offset, info.range.end + offset);
+  };
+
+  const ask = async (input: AskQuestionInput, composerText: string | null, pending: PendingConfirm | null) => {
+    try {
+      await askMutation.mutateAsync(input);
+      if (composerText !== null) setDraft((current) => (current === composerText ? "" : current));
+      setConfirm(null);
+    } catch (error) {
+      const info = describeChatError(error);
+      // The server priced it differently: show its value and ask again (never resend by itself).
+      if (info?.code === "AI_ESTIMATE_CHANGED") {
+        try {
+          const estimate =
+            pending && info.credits !== undefined ? { ...pending.estimate, credits: info.credits } : await estimateQuestion(input.threadId);
+          if (estimate.enabled) {
+            setConfirm({ input: { ...input, confirmedCredits: estimate.credits }, estimate, changed: true, composerText });
+            return;
+          }
+        } catch (estimateError) {
+          setConfirm(null);
+          setSendError(describeChatError(estimateError));
+          return;
+        }
+      }
+      setConfirm(null);
+      setSendError(info);
+      highlightQuestion(info, composerText);
     }
-    return "";
+  };
+
+  /** One question: create the thread if needed, estimate, confirm credits when they are on, then ask. */
+  const submit = async (rawQuestion: string, composerText: string | null) => {
+    const question = rawQuestion.trim();
+    if (!question || busy) return;
+    setSendError(null);
+    setActionError(null);
+    setConfirm(null);
+    const promptDraft = promptDraftFor(attachPrompt, currentPromptBody);
+    setPreparing(true);
+    try {
+      let threadId = activeThreadId;
+      if (!threadId) {
+        if (!canCreate) return;
+        const created = await createThreadMutation.mutateAsync({});
+        threadId = created.id;
+        setForceNew(false);
+        onSelectThread(created.id);
+      }
+      const estimate = await estimateQuestion(threadId);
+      const input: AskQuestionInput = { threadId, question, promptDraft };
+      if (estimate.enabled) {
+        setConfirm({ input: { ...input, confirmedCredits: estimate.credits }, estimate, changed: false, composerText });
+        return;
+      }
+      await ask(input, composerText, null);
+    } catch (error) {
+      setSendError(describeChatError(error));
+    } finally {
+      setPreparing(false);
+    }
   };
 
   const handleSend = () => {
-    const content = draft.trim();
-    if (!content || askMutation.isPending || !activeThreadId) return;
-    setDraft("");
-    askMutation.mutate({
-      content,
-      attachPrompt,
-      promptDraft: attachPrompt ? currentPromptBody : undefined,
-    });
+    if (!canAsk) return;
+    void submit(draft, draft);
   };
+
+  const handleRetry = async (msg: ThreadMessage, index: number) => {
+    const question = questionBefore(messages, index);
+    if (!question || !activeThreadId || busy) return;
+    // A stuck answer still holds the one-at-a-time slot on the server: cancel it first (best effort).
+    if (isActiveStatus(msg.status)) {
+      try {
+        await cancelMutation.mutateAsync({ threadId: activeThreadId, messageId: msg.id });
+      } catch {
+        // It may have ended meanwhile; asking again is still right.
+      }
+    }
+    await submit(question, null);
+  };
+
+  const confirmShort = !!confirm && confirm.estimate.available < confirm.estimate.credits;
 
   const diffLines = useMemo(() => {
     if (diffPrompt === null) return [];
     return computeLineDiff(currentPromptBody, diffPrompt);
   }, [currentPromptBody, diffPrompt]);
+
+  const closeModals = () => {
+    setRenameValue(null);
+    setDeleteOpen(false);
+    setDeleteAllOpen(false);
+    setModalError(null);
+  };
+
+  const emptyText = !activeThreadId
+    ? canCreate
+      ? t.emptyNew
+      : t.needContext
+    : threadQuery.isPending
+      ? t.loadingMessages
+      : t.emptyMessages;
 
   return (
     <aside className="aiw-chat" aria-label={t.title}>
@@ -237,16 +440,37 @@ export function PromptChat({
         <div className="aiw-chat-title-row">
           <Sparkles size={15} className="aiw-brand-icon" aria-hidden="true" />
           <h2 className="aiw-pane-title">{t.title}</h2>
+          <button
+            type="button"
+            className="aiw-btn aiw-btn-secondary aiw-btn-sm aiw-chat-clear"
+            disabled={deleteAllMutation.isPending}
+            onClick={() => {
+              setModalError(null);
+              setDeleteAllOpen(true);
+            }}
+          >
+            <Trash2 size={13} aria-hidden="true" />
+            <span>{t.deleteAll}</span>
+          </button>
         </div>
         <div className="aiw-chat-thread-bar">
           <select
             className="aiw-thread-select"
             aria-label={t.threadSelectLabel}
             value={activeThreadId ?? ""}
-            onChange={(e) => onSelectThread(e.target.value || null)}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (!value) {
+                setForceNew(true);
+                return;
+              }
+              setForceNew(false);
+              onSelectThread(value);
+            }}
           >
+            <option value="">{t.newThreadOption}</option>
             {threads.map((th) => (
-              <option key={th.id} value={th.id}>
+              <option key={th.id} value={th.id} title={th.lastMessagePreview ?? undefined}>
                 {th.title}
               </option>
             ))}
@@ -256,39 +480,73 @@ export function PromptChat({
             className="aiw-icon-btn"
             title={t.newThread}
             aria-label={t.newThread}
-            disabled={!promptId || createThreadMutation.isPending}
-            onClick={async () => {
-              if (!promptId) return;
-              const created = await createThreadMutation.mutateAsync({ promptId });
-              onSelectThread(created.id);
+            disabled={!canCreate}
+            onClick={() => {
+              setForceNew(true);
+              inputRef.current?.focus();
             }}
           >
             <MessageSquarePlus size={16} aria-hidden="true" />
           </button>
+          <button
+            type="button"
+            className="aiw-icon-btn"
+            title={t.renameThread}
+            aria-label={t.renameThread}
+            disabled={!activeThread}
+            onClick={() => {
+              if (!activeThread) return;
+              setModalError(null);
+              setRenameValue(activeThread.title);
+            }}
+          >
+            <Pencil size={15} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="aiw-icon-btn"
+            title={t.deleteThread}
+            aria-label={t.deleteThread}
+            disabled={!activeThread}
+            onClick={() => {
+              setModalError(null);
+              setDeleteOpen(true);
+            }}
+          >
+            <Trash2 size={15} aria-hidden="true" />
+          </button>
         </div>
+        {boundElsewhere && <p className="aiw-muted-note">{t.otherLesson}</p>}
       </div>
 
       <div ref={listRef} className="aiw-chat-messages" aria-live="polite" aria-relevant="additions text">
+        {threadsQuery.error && (
+          <div className="aiw-notice is-error" role="alert">
+            <span>{describeChatError(threadsQuery.error)?.message}</span>
+          </div>
+        )}
+        {threadQuery.error && !threadGone && (
+          <div className="aiw-notice is-error" role="alert">
+            <span>{describeChatError(threadQuery.error)?.message}</span>
+          </div>
+        )}
         {messages.length === 0 ? (
-          <div className="aiw-chat-empty">{t.emptyMessages}</div>
+          <div className="aiw-chat-empty">{emptyText}</div>
         ) : (
           messages.map((msg, idx) => {
-            const isTeacher = msg.role === "TEACHER";
-            const expired = isPendingExpired(msg, nowTick);
-            const effectiveStatus = expired ? "FAILED" : msg.status;
-
+            const display = messageDisplay(msg, nowTick);
+            const isTeacher = display === "question";
             return (
-              <div
-                key={msg.id}
-                className={`aiw-msg-row ${isTeacher ? "is-teacher" : "is-ai"}`}
-              >
+              <div key={msg.id} className={`aiw-msg-row ${isTeacher ? "is-teacher" : "is-ai"}`}>
                 <div className={`aiw-msg-bubble ${isTeacher ? "is-teacher" : "is-ai"}`}>
                   <div className="aiw-msg-meta">
                     <span className="aiw-msg-author">{isTeacher ? t.teacherLabel : t.aiLabel}</span>
                     <span className="aiw-msg-time">{formatTime(msg.createdAt)}</span>
                   </div>
 
-                  {effectiveStatus === "PENDING" && (
+                  {display === "question" && <PlainFormattedText content={msg.body} />}
+
+                  {display === "pending" && (
                     <div className="aiw-msg-pending">
                       <RefreshCw size={14} className="spin" aria-hidden="true" />
                       <span>{t.pendingText}</span>
@@ -296,7 +554,14 @@ export function PromptChat({
                         type="button"
                         className="aiw-btn aiw-btn-secondary aiw-btn-sm"
                         disabled={cancelMutation.isPending}
-                        onClick={() => cancelMutation.mutate({ messageId: msg.id })}
+                        onClick={() => {
+                          if (!activeThreadId) return;
+                          setActionError(null);
+                          cancelMutation.mutate(
+                            { threadId: activeThreadId, messageId: msg.id },
+                            { onError: (error) => setActionError(describeChatError(error)) },
+                          );
+                        }}
                       >
                         <X size={13} aria-hidden="true" />
                         <span>{t.cancelPending}</span>
@@ -304,37 +569,29 @@ export function PromptChat({
                     </div>
                   )}
 
-                  {effectiveStatus === "FAILED" && (
+                  {(display === "failed" || display === "stuck" || display === "cancelled") && (
                     <div className="aiw-msg-failed">
                       <div className="aiw-msg-failed-text">
                         <AlertCircle size={15} aria-hidden="true" />
-                        <span>
-                          {expired ? t.expiredPendingError : msg.errorMessage || t.defaultFailedError}
-                        </span>
+                        <span>{failureText(display, msg.failureCode, locale)}</span>
                       </div>
-                      <button
-                        type="button"
-                        className="aiw-btn aiw-btn-secondary aiw-btn-sm"
-                        disabled={askMutation.isPending}
-                        onClick={() => {
-                          const prevQuestion = findPreviousTeacherQuestion(idx);
-                          askMutation.mutate({
-                            content: prevQuestion || t.retry,
-                            attachPrompt,
-                            promptDraft: attachPrompt ? currentPromptBody : undefined,
-                            retryMessageId: msg.id,
-                          });
-                        }}
-                      >
-                        <RefreshCw size={13} aria-hidden="true" />
-                        <span>{t.retry}</span>
-                      </button>
+                      {questionBefore(messages, idx) && (
+                        <button
+                          type="button"
+                          className="aiw-btn aiw-btn-secondary aiw-btn-sm"
+                          disabled={busy || !canAsk}
+                          onClick={() => void handleRetry(msg, idx)}
+                        >
+                          <RefreshCw size={13} aria-hidden="true" />
+                          <span>{t.retry}</span>
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {effectiveStatus === "DONE" && (
+                  {display === "answer" && (
                     <>
-                      <PlainFormattedText content={msg.content} />
+                      <PlainFormattedText content={msg.body} />
                       {msg.suggestedPrompt && (
                         <div className="aiw-suggestion-box">
                           <div className="aiw-suggestion-label">{t.suggestedPreviewLabel}</div>
@@ -369,18 +626,49 @@ export function PromptChat({
       </div>
 
       <div className="aiw-chat-composer">
+        {actionError && (
+          <div className="aiw-notice is-error" role="alert">
+            <span>{actionError.message}</span>
+          </div>
+        )}
+        {sendError && (
+          <div className="aiw-notice is-error" role="alert">
+            <span>{sendError.message}</span>
+          </div>
+        )}
+        {confirm && (
+          <div className={`aiw-notice ${confirmShort ? "is-error" : "is-warning"}`} role="status">
+            <span>
+              <Coins size={14} aria-hidden="true" /> {t.confirmCredits(confirm.estimate.credits, confirm.estimate.available)}
+              {confirmShort && <> {t.confirmShort(confirm.estimate.credits, confirm.estimate.available)}</>}
+              {confirm.changed && <> {t.confirmChanged(confirm.estimate.credits)}</>}
+            </span>
+            <div className="aiw-notice-actions">
+              <button type="button" className="aiw-btn aiw-btn-secondary aiw-btn-sm" onClick={() => setConfirm(null)}>
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className="aiw-btn aiw-btn-primary aiw-btn-sm"
+                disabled={confirmShort || askMutation.isPending}
+                onClick={() => void ask(confirm.input, confirm.composerText, confirm)}
+              >
+                <Send size={13} aria-hidden="true" />
+                <span>{askMutation.isPending ? t.sending : t.confirmSend}</span>
+              </button>
+            </div>
+          </div>
+        )}
         <label className="aiw-attach-check">
-          <input
-            type="checkbox"
-            checked={attachPrompt}
-            onChange={(e) => setAttachPrompt(e.target.checked)}
-          />
+          <input type="checkbox" checked={attachPrompt} onChange={(e) => setAttachPrompt(e.target.checked)} />
           <span>{t.attachPrompt}</span>
         </label>
+        {attachPrompt && currentPromptBody.length > PROMPT_DRAFT_MAX && <p className="aiw-muted-note">{t.attachTruncated}</p>}
         <textarea
+          ref={inputRef}
           className="aiw-chat-input"
           rows={3}
-          maxLength={MAX_CHAT_CHARS}
+          maxLength={QUESTION_MAX}
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           placeholder={t.composerPlaceholder}
@@ -397,11 +685,11 @@ export function PromptChat({
           <button
             type="button"
             className="aiw-btn aiw-btn-primary aiw-btn-sm"
-            disabled={!draft.trim() || askMutation.isPending || !activeThreadId}
+            disabled={!draft.trim() || busy || !canAsk}
             onClick={handleSend}
           >
             <Send size={14} aria-hidden="true" />
-            <span>{askMutation.isPending ? t.sending : t.send}</span>
+            <span>{busy ? t.sending : t.send}</span>
           </button>
         </div>
       </div>
@@ -409,9 +697,7 @@ export function PromptChat({
       {diffPrompt !== null && (
         <Modal title={t.diffModalTitle} onClose={() => setDiffPrompt(null)}>
           <div className="aiw-modal-form">
-            <p className="aiw-modal-desc">
-              {readOnly ? t.readOnlyHint : t.diffNote}
-            </p>
+            <p className="aiw-modal-desc">{readOnly ? t.readOnlyHint : t.diffNote}</p>
             <div className="aiw-diff-legend">
               <span className="aiw-diff-tag is-removed">− {t.diffBeforeLabel}</span>
               <span className="aiw-diff-tag is-added">+ {t.diffAfterLabel}</span>
@@ -419,19 +705,13 @@ export function PromptChat({
             <div className="aiw-diff-box" role="region" aria-label={t.diffModalTitle}>
               {diffLines.map((line, i) => (
                 <div key={i} className={`aiw-diff-line is-${line.type}`}>
-                  <span className="aiw-diff-sign">
-                    {line.type === "added" ? "+" : line.type === "removed" ? "−" : " "}
-                  </span>
+                  <span className="aiw-diff-sign">{line.type === "added" ? "+" : line.type === "removed" ? "−" : " "}</span>
                   <span className="aiw-diff-text">{line.text || " "}</span>
                 </div>
               ))}
             </div>
             <div className="aiw-modal-actions">
-              <button
-                type="button"
-                className="aiw-btn aiw-btn-secondary"
-                onClick={() => setDiffPrompt(null)}
-              >
+              <button type="button" className="aiw-btn aiw-btn-secondary" onClick={() => setDiffPrompt(null)}>
                 {t.cancel}
               </button>
               <button
@@ -444,6 +724,124 @@ export function PromptChat({
                 }}
               >
                 {t.confirmInsert}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {renameValue !== null && activeThread && (
+        <Modal title={t.renameThread} onClose={closeModals}>
+          <form
+            className="aiw-modal-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!renameValue.trim() || renameMutation.isPending) return;
+              setModalError(null);
+              try {
+                await renameMutation.mutateAsync({ id: activeThread.id, title: renameValue });
+                closeModals();
+              } catch (error) {
+                setModalError(describeChatError(error));
+              }
+            }}
+          >
+            <label className="aiw-field">
+              <span>{t.renameLabel}</span>
+              <input
+                autoFocus
+                type="text"
+                required
+                maxLength={THREAD_TITLE_MAX}
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+              />
+            </label>
+            {modalError && (
+              <div className="aiw-notice is-error" role="alert">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>{modalError.message}</span>
+              </div>
+            )}
+            <div className="aiw-modal-actions">
+              <button type="button" className="aiw-btn aiw-btn-secondary" onClick={closeModals}>
+                {t.cancel}
+              </button>
+              <button type="submit" className="aiw-btn aiw-btn-primary" disabled={renameMutation.isPending || !renameValue.trim()}>
+                {t.saveName}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {deleteOpen && activeThread && (
+        <Modal title={t.deleteTitle} onClose={closeModals}>
+          <div className="aiw-modal-form">
+            <p className="aiw-modal-desc">{t.deleteDesc(activeThread.title)}</p>
+            {modalError && (
+              <div className="aiw-notice is-error" role="alert">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>{modalError.message}</span>
+              </div>
+            )}
+            <div className="aiw-modal-actions">
+              <button type="button" className="aiw-btn aiw-btn-secondary" onClick={closeModals}>
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className="aiw-btn aiw-btn-danger"
+                disabled={deleteMutation.isPending}
+                onClick={async () => {
+                  setModalError(null);
+                  try {
+                    await deleteMutation.mutateAsync({ id: activeThread.id });
+                    onSelectThread(null);
+                    closeModals();
+                  } catch (error) {
+                    setModalError(describeChatError(error));
+                  }
+                }}
+              >
+                {t.deleteConfirm}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {deleteAllOpen && (
+        <Modal title={t.deleteAllTitle} onClose={closeModals}>
+          <div className="aiw-modal-form">
+            <p className="aiw-modal-desc">{t.deleteAllDesc}</p>
+            {modalError && (
+              <div className="aiw-notice is-error" role="alert">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>{modalError.message}</span>
+              </div>
+            )}
+            <div className="aiw-modal-actions">
+              <button type="button" className="aiw-btn aiw-btn-secondary" onClick={closeModals}>
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className="aiw-btn aiw-btn-danger"
+                disabled={deleteAllMutation.isPending}
+                onClick={async () => {
+                  setModalError(null);
+                  try {
+                    await deleteAllMutation.mutateAsync();
+                    onSelectThread(null);
+                    setForceNew(false);
+                    closeModals();
+                  } catch (error) {
+                    setModalError(describeChatError(error));
+                  }
+                }}
+              >
+                {t.deleteAllConfirm}
               </button>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { Link } from "react-router-dom";
 import {
   AlertCircle,
   AlertTriangle,
@@ -11,13 +12,13 @@ import {
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
-import { defineText, formatDateTime, getLocale } from "../../i18n";
+import { ErrorBox } from "../../components/ui";
+import { defineText, getLocale } from "../../i18n";
+import { useAiQuota } from "../ai-usage/AiQuota";
 import type { LintFinding } from "./PromptEditor";
-import {
-  DEFAULT_PREVIEW_ITEMS,
-  type PromptPurpose,
-  type RunResult,
-} from "./workspace-mocks";
+import { WorkspaceRunResult } from "./WorkspaceRunResult";
+import { PROMPT_ASSIST_PURPOSE } from "./workspace-api";
+import { useMyCreditsSummary, type PromptPurpose, type TabRun, type WorkspaceLesson } from "./workspace-hooks";
 
 export type ResultPanelTab = "result" | "checks" | "credits";
 
@@ -34,27 +35,27 @@ const text = defineText({
     resizeHandle: "Thay đổi chiều cao bảng kết quả (dùng mũi tên lên/xuống)",
     placeholderText: "Kết quả của lần chạy gần nhất sẽ hiện ở đây",
     runningText: "Đang chạy prompt với bài học đã chọn…",
-    lastRunMeta: (lesson: string, at: string) => `Lần chạy gần nhất · ${lesson} · ${at}`,
-    previewSampleLabel: "Danh sách mẫu minh họa (3 mục)",
-    generatedListLabel: "Kết quả AI vừa tạo (3 mục)",
     checksSummaryTitle: "Tổng hợp kiểm tra nội dung",
     resolvedLengthLabel: "Độ dài sau khi điền",
     unknownVarsLabel: "Biến chưa hỗ trợ",
     emptyVarsLabel: "Biến chưa có giá trị",
     checksPassed: "Tất cả kiểm tra đều đạt.",
-    creditsTitle: "Hạn mức & tín dụng AI (mô phỏng)",
+    creditsTitle: "Hạn mức & tín dụng AI",
     purposes: {
       GENERATE_RESOURCE: "Tạo học liệu",
       GENERATE_ASSESSMENT: "Tạo đề kiểm tra",
       DRAFT_LAB_CHALLENGE: "Thử thách phòng lab",
     } as Record<PromptPurpose, string>,
     quotaPurposeLabel: (purpose: string) => `Hạn mức ngày · ${purpose}`,
-    quotaPurposeValue: "6 / 20 lượt",
-    quotaQaLabel: "Hỏi đáp AI trong ngày",
-    quotaQaValue: "12 / 50 câu hỏi",
+    quotaPurposeValue: (used: number, limit: number) => `${used} / ${limit} lượt`,
+    quotaQaLabel: "Hạn mức ngày · Hỏi đáp AI",
+    quotaQaValue: (used: number, limit: number) => `${used} / ${limit} câu hỏi`,
     balanceLabel: "Số dư tín dụng AI",
-    balanceValue: "42 tín dụng",
-    estimateNote: "Ước tính mỗi lần chạy: 2 tín dụng · Mỗi câu hỏi đáp: 1 tín dụng",
+    balanceValue: (n: number) => `${n} tín dụng`,
+    creditsOff: "Không tính tín dụng",
+    loadingValue: "…",
+    estimateNote: "Ước tính tín dụng của từng lần chạy hiện khi thầy cô bấm Chạy.",
+    creditHistory: "Xem lịch sử tín dụng",
   },
   en: {
     regionLabel: "Kết quả",
@@ -68,27 +69,27 @@ const text = defineText({
     resizeHandle: "Resize results panel height (use up/down arrow keys)",
     placeholderText: "The latest run output will appear here",
     runningText: "Running prompt with the selected lesson…",
-    lastRunMeta: (lesson: string, at: string) => `Latest run · ${lesson} · ${at}`,
-    previewSampleLabel: "Sample preview list (3 items)",
-    generatedListLabel: "Generated output (3 items)",
     checksSummaryTitle: "Content check summary",
     resolvedLengthLabel: "Resolved length",
     unknownVarsLabel: "Unknown variables",
     emptyVarsLabel: "Empty variables",
     checksPassed: "All checks passed.",
-    creditsTitle: "AI quota & credits (mock)",
+    creditsTitle: "AI quota & credits",
     purposes: {
       GENERATE_RESOURCE: "Learning resources",
       GENERATE_ASSESSMENT: "Assessments",
       DRAFT_LAB_CHALLENGE: "Lab challenges",
     } as Record<PromptPurpose, string>,
     quotaPurposeLabel: (purpose: string) => `Daily quota · ${purpose}`,
-    quotaPurposeValue: "6 / 20 runs",
-    quotaQaLabel: "Daily AI Q&A",
-    quotaQaValue: "12 / 50 questions",
+    quotaPurposeValue: (used: number, limit: number) => `${used} / ${limit} runs`,
+    quotaQaLabel: "Daily quota · AI Q&A",
+    quotaQaValue: (used: number, limit: number) => `${used} / ${limit} questions`,
     balanceLabel: "AI credits balance",
-    balanceValue: "42 credits",
-    estimateNote: "Estimated cost: 2 credits / run · 1 credit / Q&A question",
+    balanceValue: (n: number) => `${n} credits`,
+    creditsOff: "Not charged",
+    loadingValue: "…",
+    estimateNote: "The credit estimate of each run is shown when you press Run.",
+    creditHistory: "View credit history",
   },
 });
 
@@ -99,8 +100,12 @@ export interface ResultPanelProps {
   onHeightChange: (nextHeight: number) => void;
   activeTab: ResultPanelTab;
   onTabChange: (tab: ResultPanelTab) => void;
-  runResult: RunResult | null;
+  /** The job last run from the active editor tab (kept per tab, never in the URL). */
+  run: TabRun | null;
   isRunning: boolean;
+  /** Why the last run could not start (client checks or the create route). */
+  runError?: unknown;
+  lessons: WorkspaceLesson[];
   lintFindings: LintFinding[];
   resolvedLength: number;
   unknownCount: number;
@@ -116,8 +121,10 @@ export function ResultPanel({
   onHeightChange,
   activeTab,
   onTabChange,
-  runResult,
+  run,
   isRunning,
+  runError,
+  lessons,
   lintFindings,
   resolvedLength,
   unknownCount,
@@ -129,7 +136,6 @@ export function ResultPanel({
   const locale = getLocale();
   const dragStartRef = useRef<{ y: number; h: number } | null>(null);
 
-  const items = runResult?.items ?? DEFAULT_PREVIEW_ITEMS;
   const errorCount = lintFindings.filter((f) => f.level === "error").length;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -256,39 +262,24 @@ export function ResultPanel({
         <div className="aiw-result-body">
           {activeTab === "result" && (
             <div className="aiw-result-content">
-              <div className="aiw-result-placeholder">
-                {isRunning ? (
+              <ErrorBox error={runError} />
+              {isRunning ? (
+                <div className="aiw-result-placeholder">
                   <div className="aiw-result-status">
                     <RefreshCw size={15} className="spin" aria-hidden="true" />
                     <span>{t.runningText}</span>
                   </div>
-                ) : runResult ? (
-                  <div className="aiw-result-status is-done">
-                    <CheckCircle2 size={15} aria-hidden="true" />
-                    <span>{t.lastRunMeta(runResult.lessonTitle, formatDateTime(runResult.ranAt))}</span>
-                  </div>
-                ) : (
+                </div>
+              ) : run ? (
+                <WorkspaceRunResult key={run.jobId} run={run} lessons={lessons} />
+              ) : (
+                <div className="aiw-result-placeholder">
                   <div className="aiw-result-status">
                     <Sparkles size={15} aria-hidden="true" />
                     <span>{t.placeholderText}</span>
                   </div>
-                )}
-              </div>
-
-              <div className="aiw-result-list-label">
-                {runResult ? t.generatedListLabel : t.previewSampleLabel}
-              </div>
-              <div className="aiw-result-items">
-                {items.map((item) => (
-                  <article key={item.id} className="aiw-result-card">
-                    <div className="aiw-result-card-head">
-                      <strong>{item.title}</strong>
-                      <span className="aiw-result-badge">{item.badge}</span>
-                    </div>
-                    <p>{item.detail}</p>
-                  </article>
-                ))}
-              </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -329,28 +320,42 @@ export function ResultPanel({
             </div>
           )}
 
-          {activeTab === "credits" && (
-            <div className="aiw-result-content">
-              <div className="aiw-credits-title">{t.creditsTitle}</div>
-              <div className="aiw-checks-grid">
-                <div className="aiw-check-stat">
-                  <small>{t.quotaPurposeLabel(t.purposes[purpose])}</small>
-                  <strong>{t.quotaPurposeValue}</strong>
-                </div>
-                <div className="aiw-check-stat">
-                  <small>{t.quotaQaLabel}</small>
-                  <strong>{t.quotaQaValue}</strong>
-                </div>
-                <div className="aiw-check-stat">
-                  <small>{t.balanceLabel}</small>
-                  <strong>{t.balanceValue}</strong>
-                </div>
-              </div>
-              <p className="aiw-muted-note">{t.estimateNote}</p>
-            </div>
-          )}
+          {activeTab === "credits" && <CreditsTab purpose={purpose} />}
         </div>
       )}
     </section>
+  );
+}
+
+/** "Tín dụng": real quota for the prompt's purpose and for Q&A, and the credit balance; mounted only while the tab is shown. */
+function CreditsTab({ purpose }: { purpose: PromptPurpose }) {
+  const t = text();
+  const quota = useAiQuota(purpose);
+  const qaQuota = useAiQuota(PROMPT_ASSIST_PURPOSE);
+  const credits = useMyCreditsSummary();
+  return (
+    <div className="aiw-result-content">
+      <div className="aiw-credits-title">{t.creditsTitle}</div>
+      <div className="aiw-checks-grid">
+        <div className="aiw-check-stat">
+          <small>{t.quotaPurposeLabel(t.purposes[purpose])}</small>
+          <strong>{quota.data ? t.quotaPurposeValue(quota.data.usedLast24h, quota.data.dailyLimit) : t.loadingValue}</strong>
+        </div>
+        <div className="aiw-check-stat">
+          <small>{t.quotaQaLabel}</small>
+          <strong>{qaQuota.data ? t.quotaQaValue(qaQuota.data.usedLast24h, qaQuota.data.dailyLimit) : t.loadingValue}</strong>
+        </div>
+        <div className="aiw-check-stat">
+          <small>{t.balanceLabel}</small>
+          <strong>{!credits.data ? t.loadingValue : credits.data.enabled ? t.balanceValue(credits.data.available) : t.creditsOff}</strong>
+        </div>
+      </div>
+      <ErrorBox error={quota.error ?? qaQuota.error ?? credits.error} />
+      {credits.data?.enabled && (
+        <p className="aiw-muted-note">
+          {t.estimateNote} <Link to="/credits">{t.creditHistory}</Link>
+        </p>
+      )}
+    </div>
   );
 }

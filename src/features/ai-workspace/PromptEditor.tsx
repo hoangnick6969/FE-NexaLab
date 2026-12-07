@@ -20,16 +20,28 @@ import { defineText, formatDateTime, getLocale } from "../../i18n";
 import { resolvePrompt } from "./prompt-variables";
 import { lintPrompt } from "./prompt-lint";
 import {
+  ASSESSMENT_DEFAULTS,
   computeLineDiff,
+  effectiveSettings,
+  MAX_MCQ,
+  MAX_PROPOSALS_PER_JOB,
+  MAX_WRITTEN,
+  maxItemsFor,
+  resolveContext,
+  type AssessmentSections,
+  type PromptPurpose,
+} from "./workspace-body";
+import {
   usePromptVersions,
   type AssessmentType,
   type Difficulty,
   type EditorTab,
-  type MockLesson,
   type PromptDefaults,
   type PromptVersionRecord,
   type TargetKind,
-} from "./workspace-mocks";
+  type WorkspaceLesson,
+} from "./workspace-hooks";
+import type { PromptErrorInfo } from "./workspace-hooks";
 
 export type LintFinding = ReturnType<typeof lintPrompt>[number];
 
@@ -110,10 +122,8 @@ const text = defineText({
     restoring: "Đang khôi phục…",
     currentVersionTag: "Hiện tại",
     noVersions: "Chưa có lịch sử phiên bản.",
-    confirmRunTitle: "Xác nhận trước khi chạy",
-    confirmRunLead: "Có lưu ý khi kiểm tra nội dung. Thầy cô vẫn muốn tiếp tục chạy với bài học đã chọn?",
-    confirmRunCredits: "Ước tính: 2 tín dụng · Số dư hiện tại: 42 tín dụng",
-    confirmRunBtn: "Tiếp tục chạy",
+    systemRunHint: "Mẫu hệ thống không chạy trực tiếp. Nhân bản để tạo prompt riêng rồi chạy.",
+    jumpToProblem: "Đến chỗ cần sửa",
     conflictNotice: "Prompt đã được sửa ở nơi khác.",
     conflictReload: "Tải lại bản mới",
     conflictOverwrite: "Ghi đè thành phiên bản mới",
@@ -192,10 +202,8 @@ const text = defineText({
     restoring: "Restoring…",
     currentVersionTag: "Current",
     noVersions: "No version history yet.",
-    confirmRunTitle: "Confirm before running",
-    confirmRunLead: "There are content check warnings. Continue running with the selected lesson?",
-    confirmRunCredits: "Estimate: 2 credits · Current balance: 42 credits",
-    confirmRunBtn: "Run anyway",
+    systemRunHint: "System templates do not run directly. Duplicate it into your own prompt, then run.",
+    jumpToProblem: "Go to the problem",
     conflictNotice: "Prompt was modified elsewhere.",
     conflictReload: "Reload latest",
     conflictOverwrite: "Overwrite as new version",
@@ -211,28 +219,28 @@ export function isTabDirty(tab: EditorTab): boolean {
   );
 }
 
-export function buildResolveCtx(lesson: MockLesson, defaults: PromptDefaults) {
-  return {
-    lessonTitle: lesson.title,
-    grade: lesson.grade,
-    subject: lesson.subject.name,
-    itemCount: defaults.itemCount,
-    difficulty: defaults.difficulty ?? null,
-    targetKind: defaults.targetKind,
-    assessmentType: defaults.assessmentType,
-    sections: defaults.sections,
-    proposalCount: defaults.proposalCount,
-  };
+/** Lesson metadata from the context bar plus the run settings the strip shows (preview = what is sent). */
+export function buildResolveCtx(lesson: WorkspaceLesson | null, defaults: PromptDefaults, purpose: PromptPurpose) {
+  return resolveContext(purpose, lesson, defaults);
 }
+
+const resourceSettings = (tab: EditorTab) =>
+  effectiveSettings("GENERATE_RESOURCE", tab.defaults) as { targetKind: TargetKind; itemCount: number; difficulty: Difficulty | null };
+const assessmentSettings = (tab: EditorTab) =>
+  effectiveSettings("GENERATE_ASSESSMENT", tab.defaults) as { assessmentType: AssessmentType; matrix: NonNullable<PromptDefaults["matrix"]>; sections: AssessmentSections };
+const labSettings = (tab: EditorTab) => effectiveSettings("DRAFT_LAB_CHALLENGE", tab.defaults) as { proposalCount: number };
 
 export interface PromptEditorProps {
   tabs: EditorTab[];
   activeTab: EditorTab | null;
-  lesson: MockLesson;
+  /** Selected lesson of the context bar; null while classes/lessons load or when the class has none. */
+  lesson: WorkspaceLesson | null;
   historyOpen: boolean;
   isSaving: boolean;
   isRunning: boolean;
   saveConflict: boolean;
+  /** Inline save problem (title taken, personal data, …) in own copy, never echoing the typed text. */
+  saveError?: PromptErrorInfo | null;
   tabLimitNotice: boolean;
   onSelectTab: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
@@ -240,12 +248,13 @@ export interface PromptEditorProps {
   onChangeTitle: (tabId: string, title: string) => void;
   onChangeBody: (tabId: string, body: string) => void;
   onChangeDefaults: (tabId: string, defaults: PromptDefaults) => void;
-  onSaveTab: (tabId: string, opts?: { overwrite?: boolean }) => Promise<void> | void;
+  /** Resolves false when the save did not happen (conflict or error), so "Lưu và đóng" keeps the tab open. */
+  onSaveTab: (tabId: string, opts?: { overwrite?: boolean }) => Promise<boolean | void> | void;
   onReloadTab: (tabId: string) => void;
   onRunTab: (tabId: string, resolvedText: string) => void;
   onDuplicateTemplate: (promptId: string) => void;
   onToggleHistory: (open: boolean) => void;
-  onRestoreVersion: (promptId: string, versionId: string) => void;
+  onRestoreVersion: (promptId: string, version: number) => void;
   isRestoringVersion?: boolean;
   onLintUpdate?: (findings: LintFinding[], resolvedLength: number, unknownCount: number, emptyCount: number) => void;
 }
@@ -258,6 +267,7 @@ export function PromptEditor({
   isSaving,
   isRunning,
   saveConflict,
+  saveError = null,
   tabLimitNotice,
   onSelectTab,
   onCloseTab,
@@ -281,18 +291,17 @@ export function PromptEditor({
 
   const [previewMode, setPreviewMode] = useState(false);
   const [closeConfirmTab, setCloseConfirmTab] = useState<EditorTab | null>(null);
-  const [runConfirmOpen, setRunConfirmOpen] = useState(false);
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
 
   // `{` variable autocomplete state
   const [autoTrigger, setAutoTrigger] = useState<{ start: number; end: number; query: string } | null>(null);
   const [autoIndex, setAutoIndex] = useState(0);
 
-  const versionsQuery = usePromptVersions(historyOpen && activeTab ? activeTab.promptId : null);
+  const versionsQuery = usePromptVersions(historyOpen && activeTab && !activeTab.isSystem ? activeTab.promptId : null, activeTab?.purpose);
 
   const resolved = useMemo(() => {
     if (!activeTab) return { text: "", unknown: [], empty: [] };
-    return resolvePrompt(activeTab.body, activeTab.purpose, buildResolveCtx(lesson, activeTab.defaults));
+    return resolvePrompt(activeTab.body, activeTab.purpose, buildResolveCtx(lesson, activeTab.defaults, activeTab.purpose));
   }, [activeTab, lesson]);
 
   const findings = useMemo(() => {
@@ -309,7 +318,6 @@ export function PromptEditor({
   }, [findings, resolved.text.length, resolved.unknown.length, resolved.empty.length, onLintUpdate]);
 
   const hasError = findings.some((f) => f.level === "error");
-  const warnings = findings.filter((f) => f.level === "warning");
 
   const filteredChips = useMemo(() => {
     if (!autoTrigger) return [];
@@ -322,6 +330,16 @@ export function PromptEditor({
   useEffect(() => {
     setAutoIndex(0);
   }, [autoTrigger?.query]);
+
+  // Escape closes the version history sheet (keyboard users had no way out without reaching the close button).
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) onToggleHistory(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [historyOpen, onToggleHistory]);
 
   // Select latest version when history opens
   useEffect(() => {
@@ -390,13 +408,10 @@ export function PromptEditor({
     }
   };
 
+  // The page decides whether a confirm sheet is needed (credits on, or lint warnings) before it runs.
   const handleRunClick = () => {
-    if (!activeTab || hasError || isRunning || !activeTab.body.trim()) return;
-    if (warnings.length > 0) {
-      setRunConfirmOpen(true);
-    } else {
-      onRunTab(activeTab.tabId, resolved.text);
-    }
+    if (!activeTab || activeTab.isSystem || hasError || isRunning || !activeTab.body.trim()) return;
+    onRunTab(activeTab.tabId, resolved.text);
   };
 
   const renderHighlightedBody = (body: string, list: LintFinding[]) => {
@@ -492,6 +507,24 @@ export function PromptEditor({
         </div>
       )}
 
+      {saveError && !saveConflict && (
+        <div className="aiw-notice is-error" role="alert">
+          <AlertCircle size={16} aria-hidden="true" />
+          <span>{saveError.message}</span>
+          {saveError.range && activeTab && !activeTab.isSystem && (
+            <div className="aiw-notice-actions">
+              <button
+                type="button"
+                className="aiw-btn aiw-btn-secondary aiw-btn-sm"
+                onClick={() => jumpToRange(saveError.range!.start, saveError.range!.end)}
+              >
+                {t.jumpToProblem}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {!activeTab ? (
         <div className="aiw-editor-empty">
           <h3>{t.noTabTitle}</h3>
@@ -553,9 +586,9 @@ export function PromptEditor({
                 <button
                   type="button"
                   className="aiw-btn aiw-btn-primary"
-                  disabled={hasError || isRunning || !activeTab.body.trim()}
+                  disabled={activeTab.isSystem || hasError || isRunning || !activeTab.body.trim()}
                   onClick={handleRunClick}
-                  title={hasError ? t.runDisabledError : "Ctrl+Enter"}
+                  title={activeTab.isSystem ? t.systemRunHint : hasError ? t.runDisabledError : "Ctrl+Enter"}
                 >
                   <Play size={15} aria-hidden="true" />
                   <span>{isRunning ? t.running : t.run}</span>
@@ -604,17 +637,17 @@ export function PromptEditor({
             {/* Thiết lập chạy */}
             <div className="aiw-run-strip" role="group" aria-label={t.runSettingsLabel}>
               <span className="aiw-strip-label">{t.runSettingsLabel}:</span>
+
               {activeTab.purpose === "GENERATE_RESOURCE" && (
                 <>
                   <label className="aiw-strip-field">
                     <span>{t.kindLabel}</span>
                     <select
                       disabled={activeTab.isSystem}
-                      value={activeTab.defaults.targetKind ?? "STUDY_QUIZ"}
+                      value={resourceSettings(activeTab).targetKind}
                       onChange={(e) => {
                         const kind = e.target.value as TargetKind;
-                        const max = kind === "DECK" ? 30 : 20;
-                        const itemCount = Math.min(activeTab.defaults.itemCount ?? 6, max);
+                        const itemCount = Math.min(resourceSettings(activeTab).itemCount, maxItemsFor(kind));
                         onChangeDefaults(activeTab.tabId, { ...activeTab.defaults, targetKind: kind, itemCount });
                       }}
                     >
@@ -630,11 +663,11 @@ export function PromptEditor({
                     <input
                       type="number"
                       min={1}
-                      max={activeTab.defaults.targetKind === "DECK" ? 30 : 20}
+                      max={maxItemsFor(resourceSettings(activeTab).targetKind)}
                       disabled={activeTab.isSystem}
-                      value={activeTab.defaults.itemCount ?? 6}
+                      value={resourceSettings(activeTab).itemCount}
                       onChange={(e) => {
-                        const max = activeTab.defaults.targetKind === "DECK" ? 30 : 20;
+                        const max = maxItemsFor(resourceSettings(activeTab).targetKind);
                         const val = Math.max(1, Math.min(max, Number(e.target.value) || 1));
                         onChangeDefaults(activeTab.tabId, { ...activeTab.defaults, itemCount: val });
                       }}
@@ -669,13 +702,18 @@ export function PromptEditor({
                     <span>{t.assessmentTypeLabel}</span>
                     <select
                       disabled={activeTab.isSystem}
-                      value={activeTab.defaults.assessmentType ?? "REGULAR_15M"}
-                      onChange={(e) =>
+                      value={assessmentSettings(activeTab).assessmentType}
+                      onChange={(e) => {
+                        const type = e.target.value as AssessmentType;
+                        // A prompt without its own sections/matrix follows the defaults of the new type.
+                        const base = ASSESSMENT_DEFAULTS[type];
                         onChangeDefaults(activeTab.tabId, {
                           ...activeTab.defaults,
-                          assessmentType: e.target.value as AssessmentType,
-                        })
-                      }
+                          assessmentType: type,
+                          matrix: activeTab.defaults.matrix ?? { ...base.matrix },
+                          sections: activeTab.defaults.sections ?? { mcqCount: base.mcqCount, writtenCount: base.writtenCount, lab: null },
+                        });
+                      }}
                     >
                       {(["REGULAR_15M", "MIDTERM_45M"] as AssessmentType[]).map((a) => (
                         <option key={a} value={a}>
@@ -689,16 +727,16 @@ export function PromptEditor({
                     <input
                       type="number"
                       min={0}
-                      max={40}
+                      max={MAX_MCQ}
                       disabled={activeTab.isSystem}
-                      value={activeTab.defaults.sections?.mcqCount ?? 6}
+                      value={assessmentSettings(activeTab).sections.mcqCount}
                       onChange={(e) =>
                         onChangeDefaults(activeTab.tabId, {
                           ...activeTab.defaults,
+                          matrix: assessmentSettings(activeTab).matrix,
                           sections: {
-                            mcqCount: Math.max(0, Math.min(40, Number(e.target.value) || 0)),
-                            writtenCount: activeTab.defaults.sections?.writtenCount ?? 2,
-                            lab: activeTab.defaults.sections?.lab ?? null,
+                            ...assessmentSettings(activeTab).sections,
+                            mcqCount: Math.max(0, Math.min(MAX_MCQ, Number(e.target.value) || 0)),
                           },
                         })
                       }
@@ -709,16 +747,16 @@ export function PromptEditor({
                     <input
                       type="number"
                       min={0}
-                      max={10}
+                      max={MAX_WRITTEN}
                       disabled={activeTab.isSystem}
-                      value={activeTab.defaults.sections?.writtenCount ?? 2}
+                      value={assessmentSettings(activeTab).sections.writtenCount}
                       onChange={(e) =>
                         onChangeDefaults(activeTab.tabId, {
                           ...activeTab.defaults,
+                          matrix: assessmentSettings(activeTab).matrix,
                           sections: {
-                            mcqCount: activeTab.defaults.sections?.mcqCount ?? 6,
-                            writtenCount: Math.max(0, Math.min(10, Number(e.target.value) || 0)),
-                            lab: activeTab.defaults.sections?.lab ?? null,
+                            ...assessmentSettings(activeTab).sections,
+                            writtenCount: Math.max(0, Math.min(MAX_WRITTEN, Number(e.target.value) || 0)),
                           },
                         })
                       }
@@ -733,13 +771,13 @@ export function PromptEditor({
                   <input
                     type="number"
                     min={1}
-                    max={5}
+                    max={MAX_PROPOSALS_PER_JOB}
                     disabled={activeTab.isSystem}
-                    value={activeTab.defaults.proposalCount ?? 2}
+                    value={labSettings(activeTab).proposalCount}
                     onChange={(e) =>
                       onChangeDefaults(activeTab.tabId, {
                         ...activeTab.defaults,
-                        proposalCount: Math.max(1, Math.min(5, Number(e.target.value) || 1)),
+                        proposalCount: Math.max(1, Math.min(MAX_PROPOSALS_PER_JOB, Number(e.target.value) || 1)),
                       })
                     }
                   />
@@ -766,8 +804,12 @@ export function PromptEditor({
               </div>
             </div>
 
-            {/* Editor / Preview area */}
-            {previewMode ? (
+            {/* Editor / Preview area (a system template shows its summary, never the system prompt text) */}
+            {activeTab.isSystem ? (
+              <div className="aiw-preview-box">
+                <div className="aiw-preview-text">{activeTab.summary || "—"}</div>
+              </div>
+            ) : previewMode ? (
               <div className="aiw-preview-box">
                 <div className="aiw-preview-banner">
                   <Eye size={14} aria-hidden="true" />
@@ -845,13 +887,16 @@ export function PromptEditor({
               </div>
             )}
 
+            {!activeTab.isSystem && (
             <div className="aiw-editor-meta-row">
               <span className={`aiw-char-counter${resolved.text.length > 1000 ? " is-over" : ""}`}>
                 {t.resolvedCounter(resolved.text.length)}
               </span>
             </div>
+            )}
 
             {/* Kiểm tra nội dung */}
+            {!activeTab.isSystem && (
             <div className="aiw-lint-panel" aria-label={t.lintTitle}>
               <div className="aiw-lint-head">
                 <ShieldCheck size={15} aria-hidden="true" />
@@ -884,6 +929,7 @@ export function PromptEditor({
                 </ul>
               )}
             </div>
+            )}
           </div>
 
           {/* Lịch sử phiên bản side sheet */}
@@ -943,7 +989,7 @@ export function PromptEditor({
                       type="button"
                       className="aiw-btn aiw-btn-primary aiw-btn-full"
                       disabled={isRestoringVersion}
-                      onClick={() => onRestoreVersion(activeTab.promptId, selectedVersion.id)}
+                      onClick={() => onRestoreVersion(activeTab.promptId, selectedVersion.version)}
                     >
                       <RotateCcw size={15} aria-hidden="true" />
                       <span>{isRestoringVersion ? t.restoring : t.restoreVersion}</span>
@@ -985,9 +1031,9 @@ export function PromptEditor({
                 className="aiw-btn aiw-btn-primary"
                 onClick={async () => {
                   const id = closeConfirmTab.tabId;
-                  await onSaveTab(id);
+                  const saved = await onSaveTab(id);
                   setCloseConfirmTab(null);
-                  onCloseTab(id);
+                  if (saved !== false) onCloseTab(id);
                 }}
               >
                 {t.saveAndClose}
@@ -997,43 +1043,6 @@ export function PromptEditor({
         </Modal>
       )}
 
-      {/* Run confirm modal when warnings exist */}
-      {runConfirmOpen && activeTab && (
-        <Modal title={t.confirmRunTitle} onClose={() => setRunConfirmOpen(false)}>
-          <div className="aiw-modal-form">
-            <p className="aiw-modal-desc">{t.confirmRunLead}</p>
-            <ul className="aiw-lint-list">
-              {warnings.map((w, idx) => (
-                <li key={idx} className="aiw-lint-item is-warning">
-                  <AlertTriangle size={14} aria-hidden="true" />
-                  <span>{locale === "en" ? w.messageEn : w.messageVi}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="aiw-muted-note">{t.confirmRunCredits}</p>
-            <div className="aiw-modal-actions">
-              <button
-                type="button"
-                className="aiw-btn aiw-btn-secondary"
-                onClick={() => setRunConfirmOpen(false)}
-              >
-                {t.cancel}
-              </button>
-              <button
-                type="button"
-                className="aiw-btn aiw-btn-primary"
-                onClick={() => {
-                  setRunConfirmOpen(false);
-                  onRunTab(activeTab.tabId, resolved.text);
-                }}
-              >
-                <Play size={15} aria-hidden="true" />
-                <span>{t.confirmRunBtn}</span>
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
     </section>
   );
 }

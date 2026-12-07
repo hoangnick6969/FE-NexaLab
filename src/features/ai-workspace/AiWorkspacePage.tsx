@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
+  AlertTriangle,
   BookOpen,
   Command,
   FolderOpen,
@@ -14,32 +15,41 @@ import {
   X,
 } from "lucide-react";
 import { Modal } from "../../components/ui";
-import { defineText } from "../../i18n";
+import { isApiError } from "../../lib/api";
+import { defineText, getLocale } from "../../i18n";
 import { PromptChat } from "./PromptChat";
 import { MAX_EDITOR_TABS, PromptEditor, buildResolveCtx, isTabDirty, type LintFinding } from "./PromptEditor";
 import { PromptLibrary } from "./PromptLibrary";
 import { ResultPanel, type ResultPanelTab } from "./ResultPanel";
 import { resolvePrompt } from "./prompt-variables";
+import type { RunCreditEstimate as CreditEstimate } from "./workspace-api";
+import { buildRunBody, isSystemPromptId, runProblems, type RunBody, type RunProblem } from "./workspace-body";
 import {
-  MOCK_CLASSES,
-  MOCK_LESSONS,
-  MOCK_SYSTEM_TEMPLATES,
+  describePromptError,
+  estimateRun,
+  isVersionConflict,
   readStoredTabRun,
   useArchivePrompt,
+  useClassLessons,
+  useCopyTemplate,
   useCreatePrompt,
   useDeletePrompt,
   useDuplicatePrompt,
+  usePromptLoader,
+  usePromptTemplates,
   usePrompts,
   useRestoreVersion,
   useRunPrompt,
   useSavePrompt,
+  useTeacherClasses,
   useTogglePinPrompt,
   type EditorTab,
   type PromptDefaults,
+  type PromptErrorInfo,
   type PromptPurpose,
   type PromptRecord,
-  type RunResult,
-} from "./workspace-mocks";
+  type TabRun,
+} from "./workspace-hooks";
 import "./ai-workspace.css";
 
 const LS_LAYOUT_KEY = "nexalab:aiw:layout:v1";
@@ -80,6 +90,9 @@ const text = defineText({
     classLabel: "Lớp",
     lessonLabel: "Bài học",
     gradeShort: (g: number) => `Khối ${g}`,
+    loadingOption: "Đang tải…",
+    noClasses: "Chưa có lớp đang hoạt động",
+    noLessons: "Lớp chưa có bài học",
     openLibrary: "Thư viện prompt",
     openChat: "Hỏi đáp",
     commandBtn: "Lệnh (Ctrl+K)",
@@ -105,12 +118,32 @@ const text = defineText({
       openResult: "Mở Kết quả",
       viewHistory: "Xem lịch sử phiên bản",
     },
+    runProblems: {
+      NO_CLASS: "Chọn lớp trước khi chạy.",
+      NO_LESSON: "Chọn bài học trước khi chạy.",
+      EMPTY_PROMPT: "Prompt chưa có nội dung sau khi điền thông tin.",
+      INSTRUCTION_TOO_LONG: "Nội dung sau khi điền dài quá 1000 ký tự.",
+      MATRIX_NOT_100: "Tỷ lệ ba mức nhận thức phải cộng đúng 100%.",
+      SECTIONS_TOO_FEW: "Đề cần ít nhất hai phần: trắc nghiệm và tự luận.",
+      TOO_MANY_SLOTS: "Đề tối đa 24 câu.",
+    } as Record<RunProblem, string>,
+    confirmRunTitle: "Xác nhận trước khi chạy",
+    confirmRunLead: "Có lưu ý khi kiểm tra nội dung. Thầy cô vẫn muốn tiếp tục chạy với bài học đã chọn?",
+    confirmRunCreditsLead: "Lần chạy này dùng tín dụng AI. Phần chưa dùng được hoàn lại; yêu cầu thất bại hoặc bị hủy được hoàn lại toàn bộ.",
+    confirmRunCredits: (credits: number, available: number) => `Ước tính: ${credits} tín dụng · Số dư hiện tại: ${available} tín dụng`,
+    confirmRunShort: (credits: number, available: number) => `Không đủ tín dụng: cần ${credits}, còn ${available}. Nhờ quản trị viên cấp thêm.`,
+    confirmRunChanged: (credits: number) => `Mức tín dụng ước tính đã đổi thành ${credits}. Thầy cô kiểm tra rồi bấm lại để xác nhận.`,
+    confirmRunBtn: "Tiếp tục chạy",
+    cancel: "Hủy",
   },
   en: {
     pageTitle: "AI Prompt Workspace",
     classLabel: "Class",
     lessonLabel: "Lesson",
     gradeShort: (g: number) => `Grade ${g}`,
+    loadingOption: "Loading…",
+    noClasses: "No active classes yet",
+    noLessons: "This class has no lessons",
     openLibrary: "Prompt library",
     openChat: "Q&A",
     commandBtn: "Commands (Ctrl+K)",
@@ -136,6 +169,23 @@ const text = defineText({
       openResult: "Mở Kết quả",
       viewHistory: "Xem lịch sử phiên bản",
     },
+    runProblems: {
+      NO_CLASS: "Choose a class before running.",
+      NO_LESSON: "Choose a lesson before running.",
+      EMPTY_PROMPT: "The prompt is empty once the details are filled in.",
+      INSTRUCTION_TOO_LONG: "The filled-in text is longer than 1000 characters.",
+      MATRIX_NOT_100: "The three cognitive levels must add up to 100%.",
+      SECTIONS_TOO_FEW: "The paper needs at least two parts: multiple choice and written.",
+      TOO_MANY_SLOTS: "A paper has at most 24 questions.",
+    } as Record<RunProblem, string>,
+    confirmRunTitle: "Confirm before running",
+    confirmRunLead: "There are content check warnings. Continue running with the selected lesson?",
+    confirmRunCreditsLead: "This run uses AI credits. The unused part is returned; a failed or cancelled request is refunded in full.",
+    confirmRunCredits: (credits: number, available: number) => `Estimate: ${credits} credits · Current balance: ${available} credits`,
+    confirmRunShort: (credits: number, available: number) => `Not enough credits: ${credits} needed, ${available} left. Ask an administrator for more.`,
+    confirmRunChanged: (credits: number) => `The estimated credits changed to ${credits}. Check it and press the button again to confirm.`,
+    confirmRunBtn: "Run anyway",
+    cancel: "Cancel",
   },
 });
 
@@ -152,32 +202,45 @@ function promptToTab(p: PromptRecord): EditorTab {
     savedDefaults: { ...p.defaults },
     version: p.version,
     isSystem: p.isSystem,
+    summary: p.summary,
   };
 }
 
+type RunRequest = { tabId: string; promptId: string; classId: string; body: RunBody };
+type RunConfirm = RunRequest & { estimate: CreditEstimate; warnings: LintFinding[]; changed: boolean };
+
 export default function AiWorkspacePage() {
   const t = text();
+  const locale = getLocale();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [classId, setClassId] = useState(() => {
-    const param = searchParams.get("class");
-    return MOCK_CLASSES.some((c) => c.id === param) ? param! : MOCK_CLASSES[0].id;
-  });
-  const [lessonId, setLessonId] = useState(() => {
-    const param = searchParams.get("lesson");
-    return MOCK_LESSONS.some((l) => l.id === param) ? param! : MOCK_LESSONS[0].id;
-  });
+  // Context bar: the teacher's active classes and the selected class's lessons (real routes).
+  const [classId, setClassId] = useState(() => searchParams.get("class") ?? "");
+  const [lessonId, setLessonId] = useState(() => searchParams.get("lesson") ?? "");
+  const classesQuery = useTeacherClasses();
+  const classes = useMemo(() => classesQuery.data ?? [], [classesQuery.data]);
+  useEffect(() => {
+    if (!classesQuery.isSuccess) return;
+    if (!classes.some((c) => c.id === classId)) setClassId(classes[0]?.id ?? "");
+  }, [classesQuery.isSuccess, classes, classId]);
+  const lessonsQuery = useClassLessons(classId || null);
+  const lessons = useMemo(() => lessonsQuery.data ?? [], [lessonsQuery.data]);
+  useEffect(() => {
+    if (!lessonsQuery.isSuccess) return;
+    if (!lessons.some((l) => l.id === lessonId)) setLessonId(lessons[0]?.id ?? "");
+  }, [lessonsQuery.isSuccess, lessons, lessonId]);
 
-  const activeLesson = useMemo(
-    () => MOCK_LESSONS.find((l) => l.id === lessonId) ?? MOCK_LESSONS[0],
-    [lessonId],
-  );
+  const activeLesson = useMemo(() => lessons.find((l) => l.id === lessonId) ?? null, [lessons, lessonId]);
 
   const promptsQuery = usePrompts();
-  const prompts = promptsQuery.data ?? [];
+  const prompts = useMemo(() => promptsQuery.data ?? [], [promptsQuery.data]);
+  const templatesQuery = usePromptTemplates();
+  const systemTemplates = useMemo(() => templatesQuery.data ?? [], [templatesQuery.data]);
+  const loadPrompt = usePromptLoader();
 
   const savePromptMutation = useSavePrompt();
   const createPromptMutation = useCreatePrompt();
+  const copyTemplate = useCopyTemplate();
   const restoreVersionMutation = useRestoreVersion();
   const archivePromptMutation = useArchivePrompt();
   const togglePinMutation = useTogglePinPrompt();
@@ -186,9 +249,12 @@ export default function AiWorkspacePage() {
   const runPromptMutation = useRunPrompt();
 
   const [tabs, setTabs] = useState<EditorTab[]>([]);
+  const tabsRef = useRef<EditorTab[]>(tabs);
+  tabsRef.current = tabs;
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [tabLimitNotice, setTabLimitNotice] = useState(false);
   const [saveConflict, setSaveConflict] = useState(false);
+  const [editorNotice, setEditorNotice] = useState<PromptErrorInfo | null>(null);
 
   const [librarySearch, setLibrarySearch] = useState("");
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(() => searchParams.get("thread"));
@@ -196,7 +262,10 @@ export default function AiWorkspacePage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [resultOpen, setResultOpen] = useState(false);
   const [resultTab, setResultTab] = useState<ResultPanelTab>("result");
-  const [runsByTab, setRunsByTab] = useState<Record<string, RunResult | null>>({});
+  const [runsByTab, setRunsByTab] = useState<Record<string, TabRun | null>>({});
+  const [runError, setRunError] = useState<{ tabId: string; error: unknown } | null>(null);
+  const [runConfirm, setRunConfirm] = useState<RunConfirm | null>(null);
+  const [estimating, setEstimating] = useState(false);
 
   // Latest lint info from editor for ResultPanel "Kiểm tra" tab
   const [lintSummary, setLintSummary] = useState<{
@@ -238,65 +307,76 @@ export default function AiWorkspacePage() {
   const lessonSelectRef = useRef<HTMLSelectElement>(null);
   const createTriggerRef = useRef<(() => void) | null>(null);
 
-  // Open initial prompt once mock prompts load
+  const restoreTabRun = useCallback((tabId: string) => {
+    const cached = readStoredTabRun(tabId);
+    if (cached) setRunsByTab((prev) => ({ ...prev, [tabId]: cached }));
+  }, []);
+
+  /** Opens a prompt in a tab; list items carry only a preview, so the full prompt is loaded first. */
+  const openPromptInTab = useCallback(
+    async (prompt: PromptRecord) => {
+      setSaveConflict(false);
+      setEditorNotice(null);
+      const tabId = `tab-${prompt.id}`;
+      if (tabsRef.current.some((tab) => tab.tabId === tabId)) {
+        setActiveTabId(tabId);
+        restoreTabRun(tabId);
+        return;
+      }
+      if (tabsRef.current.length >= MAX_EDITOR_TABS) {
+        setTabLimitNotice(true);
+        window.setTimeout(() => setTabLimitNotice(false), 3500);
+        return;
+      }
+      let full = prompt;
+      if (!prompt.isSystem && !prompt.bodyComplete) {
+        try {
+          full = await loadPrompt(prompt.id);
+        } catch (error) {
+          setEditorNotice(describePromptError(error));
+          return;
+        }
+      }
+      const nextTab = promptToTab(full);
+      setTabs((prev) => (prev.some((tab) => tab.tabId === nextTab.tabId) || prev.length >= MAX_EDITOR_TABS ? prev : [...prev, nextTab]));
+      setActiveTabId(nextTab.tabId);
+      restoreTabRun(nextTab.tabId);
+    },
+    [loadPrompt, restoreTabRun],
+  );
+
+  // Open the requested (?prompt=) or first prompt once the library has loaded. The id is read once at mount: the URL
+  // sync below rewrites the params before the library arrives.
   const initializedRef = useRef(false);
+  const requestedPromptRef = useRef(searchParams.get("prompt"));
   useEffect(() => {
-    if (initializedRef.current || prompts.length === 0) return;
+    if (initializedRef.current || !promptsQuery.isSuccess) return;
+    const requestedId = requestedPromptRef.current;
+    if (requestedId && isSystemPromptId(requestedId) && !templatesQuery.isFetched) return;
     initializedRef.current = true;
-    const requestedId = searchParams.get("prompt");
     const target =
       prompts.find((p) => p.id === requestedId) ??
-      MOCK_SYSTEM_TEMPLATES.find((s) => s.id === requestedId) ??
-      prompts.find((p) => !p.archived) ??
-      prompts[0];
-    if (target) {
-      const initialTab = promptToTab(target);
-      setTabs([initialTab]);
-      setActiveTabId(initialTab.tabId);
-      const cached = readStoredTabRun(initialTab.tabId);
-      if (cached) setRunsByTab((prev) => ({ ...prev, [initialTab.tabId]: cached }));
-    }
-  }, [prompts, searchParams]);
+      systemTemplates.find((s) => s.id === requestedId) ??
+      prompts.find((p) => !p.archived);
+    if (target) void openPromptInTab(target);
+  }, [promptsQuery.isSuccess, templatesQuery.isFetched, prompts, systemTemplates, openPromptInTab]);
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.tabId === activeTabId) ?? null,
     [tabs, activeTabId],
   );
 
-  // Keep URL query params loosely synced for shareable state
+  // Keep URL query params loosely synced for shareable state (?class=&lesson=&prompt=&thread=)
   useEffect(() => {
     const next = new URLSearchParams(searchParams);
-    next.set("class", classId);
-    next.set("lesson", lessonId);
-    if (activeTab) next.set("prompt", activeTab.promptId);
-    if (selectedThreadId) next.set("thread", selectedThreadId);
-    setSearchParams(next, { replace: true });
+    const put = (key: string, value: string | null | undefined) => (value ? next.set(key, value) : next.delete(key));
+    put("class", classId);
+    put("lesson", lessonId);
+    put("prompt", activeTab?.promptId ?? (initializedRef.current ? null : requestedPromptRef.current));
+    put("thread", selectedThreadId);
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [classId, lessonId, activeTab?.promptId, selectedThreadId]);
-
-  const openPromptInTab = useCallback(
-    (prompt: PromptRecord) => {
-      setSaveConflict(false);
-      const existing = tabs.find((tab) => tab.promptId === prompt.id);
-      if (existing) {
-        setActiveTabId(existing.tabId);
-        const cached = readStoredTabRun(existing.tabId);
-        if (cached) setRunsByTab((prev) => ({ ...prev, [existing.tabId]: cached }));
-        return;
-      }
-      if (tabs.length >= MAX_EDITOR_TABS) {
-        setTabLimitNotice(true);
-        window.setTimeout(() => setTabLimitNotice(false), 3500);
-        return;
-      }
-      const nextTab = promptToTab(prompt);
-      setTabs((prev) => [...prev, nextTab]);
-      setActiveTabId(nextTab.tabId);
-      const cached = readStoredTabRun(nextTab.tabId);
-      if (cached) setRunsByTab((prev) => ({ ...prev, [nextTab.tabId]: cached }));
-    },
-    [tabs],
-  );
 
   const handleCloseTab = useCallback(
     (tabId: string) => {
@@ -313,18 +393,41 @@ export default function AiWorkspacePage() {
     [activeTabId],
   );
 
+  /** Library "Tạo prompt mới": errors (title taken, limit) reject so the dialog shows them. */
   const handleCreatePrompt = async (input: { title: string; purpose: PromptPurpose }) => {
     const created = await createPromptMutation.mutateAsync(input);
-    openPromptInTab(created);
+    await openPromptInTab(created);
   };
 
+  const applySavedPrompt = useCallback((tabId: string, updated: PromptRecord) => {
+    setTabs((prev) =>
+      prev.map((item) =>
+        item.tabId === tabId
+          ? {
+              ...item,
+              title: updated.title,
+              savedTitle: updated.title,
+              body: updated.body,
+              savedBody: updated.body,
+              defaults: { ...updated.defaults },
+              savedDefaults: { ...updated.defaults },
+              version: updated.version,
+            }
+          : item,
+      ),
+    );
+  }, []);
+
+  /** Ctrl+S: PATCH with expectedVersion; 409 PROMPT_VERSION_CONFLICT shows reload / overwrite-as-new-version. */
   const handleSaveTab = useCallback(
-    async (tabId: string, opts?: { overwrite?: boolean }) => {
-      const target = tabs.find((item) => item.tabId === tabId);
-      if (!target || target.isSystem) return;
+    async (tabId: string, opts?: { overwrite?: boolean }): Promise<boolean> => {
+      const target = tabsRef.current.find((item) => item.tabId === tabId);
+      if (!target || target.isSystem) return false;
+      setEditorNotice(null);
       try {
         const updated = await savePromptMutation.mutateAsync({
           id: target.promptId,
+          purpose: target.purpose,
           title: target.title,
           body: target.body,
           defaults: target.defaults,
@@ -332,59 +435,120 @@ export default function AiWorkspacePage() {
           overwrite: opts?.overwrite,
         });
         setSaveConflict(false);
-        setTabs((prev) =>
-          prev.map((item) =>
-            item.tabId === tabId
-              ? {
-                  ...item,
-                  title: updated.title,
-                  savedTitle: updated.title,
-                  body: updated.body,
-                  savedBody: updated.body,
-                  defaults: { ...updated.defaults },
-                  savedDefaults: { ...updated.defaults },
-                  version: updated.version,
-                }
-              : item,
-          ),
-        );
-      } catch {
-        setSaveConflict(true);
+        applySavedPrompt(tabId, updated);
+        return true;
+      } catch (error) {
+        if (isVersionConflict(error)) setSaveConflict(true);
+        else setEditorNotice(describePromptError(error));
+        return false;
       }
     },
-    [tabs, savePromptMutation],
+    [savePromptMutation, applySavedPrompt],
   );
 
-  const handleReloadTab = (tabId: string) => {
-    const target = tabs.find((item) => item.tabId === tabId);
+  /** "Tải lại bản mới": replaces the tab with the latest saved prompt (unsaved edits are dropped). */
+  const handleReloadTab = async (tabId: string) => {
+    const target = tabsRef.current.find((item) => item.tabId === tabId);
     if (!target) return;
-    const latest = prompts.find((p) => p.id === target.promptId);
-    if (!latest) return;
-    setSaveConflict(false);
-    setTabs((prev) =>
-      prev.map((item) => (item.tabId === tabId ? promptToTab(latest) : item)),
-    );
+    try {
+      const latest = await loadPrompt(target.promptId);
+      setSaveConflict(false);
+      setEditorNotice(null);
+      setTabs((prev) => prev.map((item) => (item.tabId === tabId ? promptToTab(latest) : item)));
+    } catch (error) {
+      setEditorNotice(describePromptError(error));
+    }
   };
 
-  const handleRunTab = useCallback(
-    async (tabId: string, resolvedText: string) => {
-      const target = tabs.find((item) => item.tabId === tabId);
-      if (!target) return;
+  const executeRun = useCallback(
+    async (request: RunRequest, confirm?: RunConfirm) => {
       setResultOpen(true);
       setResultTab("result");
       setMobileTab("result");
-      const res = await runPromptMutation.mutateAsync({
-        tabId,
-        promptId: target.promptId,
-        purpose: target.purpose,
-        resolvedBody: resolvedText,
-        lessonTitle: activeLesson.title,
-        defaults: target.defaults,
-      });
-      setRunsByTab((prev) => ({ ...prev, [tabId]: res }));
+      // The result region sits under the editor; bring it into view so the teacher sees the run start.
+      window.setTimeout(() => {
+        try {
+          document.querySelector(".aiw-bottom-region")?.scrollIntoView({ behavior: "smooth", block: "end" });
+        } catch {
+          /* scrolling is a convenience only */
+        }
+      }, 50);
+      setRunError(null);
+      try {
+        const run = await runPromptMutation.mutateAsync({
+          tabId: request.tabId,
+          promptId: request.promptId,
+          classId: request.classId,
+          body: request.body,
+          confirmedCredits: confirm?.estimate.enabled ? confirm.estimate.credits : undefined,
+        });
+        setRunsByTab((prev) => ({ ...prev, [request.tabId]: run }));
+        setRunConfirm(null);
+      } catch (error) {
+        // The server priced the request differently: show its value and let the teacher confirm again.
+        if (confirm && isApiError(error, "AI_ESTIMATE_CHANGED")) {
+          const credits = (error.details as { credits?: number } | undefined)?.credits;
+          if (typeof credits === "number") {
+            setRunConfirm({ ...confirm, estimate: { ...confirm.estimate, credits }, changed: true });
+            return;
+          }
+        }
+        setRunConfirm(null);
+        setRunError({ tabId: request.tabId, error });
+      }
     },
-    [tabs, activeLesson.title, runPromptMutation],
+    [runPromptMutation],
   );
+
+  /**
+   * "Chạy": builds the create body for the prompt's purpose from the strip + resolved text, estimates credits, and asks
+   * for confirmation only when credits are on or the content check has warnings.
+   */
+  const handleRunTab = useCallback(
+    async (tabId: string, resolvedText: string) => {
+      const target = tabsRef.current.find((item) => item.tabId === tabId);
+      if (!target || target.isSystem) return;
+      const body = buildRunBody(target.purpose, activeLesson?.id ?? "", target.defaults, resolvedText);
+      const problems = runProblems(classId, body);
+      setRunError(null);
+      if (problems.length > 0) {
+        setResultOpen(true);
+        setResultTab("result");
+        setMobileTab("result");
+        setRunError({ tabId, error: new Error(t.runProblems[problems[0]]) });
+        return;
+      }
+      const request: RunRequest = { tabId, promptId: target.promptId, classId, body };
+      const warnings = lintSummary.findings.filter((f) => f.level === "warning");
+      setEstimating(true);
+      let estimate: CreditEstimate;
+      try {
+        estimate = await estimateRun(classId, body);
+      } catch (error) {
+        setResultOpen(true);
+        setResultTab("result");
+        setMobileTab("result");
+        setRunError({ tabId, error });
+        return;
+      } finally {
+        setEstimating(false);
+      }
+      if (estimate.enabled || warnings.length > 0) {
+        setRunConfirm({ ...request, estimate, warnings, changed: false });
+        return;
+      }
+      await executeRun(request);
+    },
+    [activeLesson?.id, classId, lintSummary.findings, executeRun, t.runProblems],
+  );
+
+  const isRunning = runPromptMutation.isPending || estimating;
+  const runActiveTab = useCallback(() => {
+    if (!activeTab || activeTab.isSystem || !activeTab.body.trim() || isRunning) return;
+    if (lintSummary.findings.some((f) => f.level === "error")) return;
+    const resolved = resolvePrompt(activeTab.body, activeTab.purpose, buildResolveCtx(activeLesson, activeTab.defaults, activeTab.purpose));
+    void handleRunTab(activeTab.tabId, resolved.text);
+  }, [activeTab, activeLesson, isRunning, lintSummary.findings, handleRunTab]);
 
   // Global keyboard shortcuts: Ctrl+S, Ctrl+Enter, Ctrl+K
   useEffect(() => {
@@ -412,30 +576,14 @@ export default function AiWorkspacePage() {
         }
         return;
       }
-      if (key === "enter" && activeTab && !runPromptMutation.isPending) {
+      if (key === "enter" && activeTab) {
         e.preventDefault();
-        const resolved = resolvePrompt(
-          activeTab.body,
-          activeTab.purpose,
-          buildResolveCtx(activeLesson, activeTab.defaults),
-        );
-        const hasErr = lintSummary.findings.some((f) => f.level === "error");
-        if (!hasErr && activeTab.body.trim()) {
-          void handleRunTab(activeTab.tabId, resolved.text);
-        }
+        runActiveTab();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    activeTab,
-    activeLesson,
-    lintSummary.findings,
-    savePromptMutation.isPending,
-    runPromptMutation.isPending,
-    handleSaveTab,
-    handleRunTab,
-  ]);
+  }, [activeTab, savePromptMutation.isPending, handleSaveTab, runActiveTab]);
 
   // Exactly the 8 commands in the contract
   const paletteCommands = useMemo(
@@ -477,17 +625,7 @@ export default function AiWorkspacePage() {
         icon: Play,
         run: () => {
           setPaletteOpen(false);
-          if (activeTab && activeTab.body.trim()) {
-            const hasErr = lintSummary.findings.some((f) => f.level === "error");
-            if (!hasErr) {
-              const resolved = resolvePrompt(
-                activeTab.body,
-                activeTab.purpose,
-                buildResolveCtx(activeLesson, activeTab.defaults),
-              );
-              void handleRunTab(activeTab.tabId, resolved.text);
-            }
-          }
+          runActiveTab();
         },
       },
       {
@@ -532,7 +670,7 @@ export default function AiWorkspacePage() {
         },
       },
     ],
-    [t.commands, activeTab, activeLesson, lintSummary.findings, handleSaveTab, handleRunTab],
+    [t.commands, activeTab, handleSaveTab, runActiveTab],
   );
 
   const filteredCommands = useMemo(() => {
@@ -542,43 +680,52 @@ export default function AiWorkspacePage() {
   }, [paletteCommands, paletteQuery]);
 
   const palettePromptOptions = useMemo(() => {
-    const all = [...prompts.filter((p) => !p.archived), ...MOCK_SYSTEM_TEMPLATES];
+    const all = [...prompts.filter((p) => !p.archived), ...systemTemplates];
     const q = paletteQuery.trim().toLowerCase();
     if (!q) return all;
     return all.filter((p) => p.title.toLowerCase().includes(q));
-  }, [prompts, paletteQuery]);
+  }, [prompts, systemTemplates, paletteQuery]);
 
   const paletteLessonOptions = useMemo(() => {
     const q = paletteQuery.trim().toLowerCase();
-    if (!q) return MOCK_LESSONS;
-    return MOCK_LESSONS.filter((l) => l.title.toLowerCase().includes(q));
-  }, [paletteQuery]);
+    if (!q) return lessons;
+    return lessons.filter((l) => l.title.toLowerCase().includes(q));
+  }, [lessons, paletteQuery]);
 
   // Horizontal splitters (>= 1400px)
   const leftDragRef = useRef<{ x: number; w: number } | null>(null);
   const rightDragRef = useRef<{ x: number; w: number } | null>(null);
 
+  /** "Nhân bản": an own prompt is duplicated on the server; a system template becomes a new prompt of its purpose. */
+  const handleDuplicate = async (id: string) => {
+    setEditorNotice(null);
+    try {
+      const template = systemTemplates.find((s) => s.id === id);
+      const copy = template ? await copyTemplate.copy(template) : await duplicatePromptMutation.mutateAsync({ id });
+      await openPromptInTab(copy);
+    } catch (error) {
+      setEditorNotice(describePromptError(error));
+    }
+  };
+
   const libraryElement = (
     <PromptLibrary
       prompts={prompts}
-      systemTemplates={MOCK_SYSTEM_TEMPLATES}
+      systemTemplates={systemTemplates}
       activePromptId={activeTab?.promptId ?? null}
       search={librarySearch}
       onSearchChange={setLibrarySearch}
       onSelectPrompt={(p) => {
-        openPromptInTab(p);
+        void openPromptInTab(p);
         setMobileTab("prompt");
       }}
       onCreatePrompt={handleCreatePrompt}
       onRenamePrompt={async (id, title) => {
-        const target = prompts.find((p) => p.id === id);
-        if (!target) return;
-        const updated = await savePromptMutation.mutateAsync({
-          id,
-          title,
-          expectedVersion: target.version,
-          overwrite: true,
-        });
+        const openTab = tabsRef.current.find((tab) => tab.promptId === id);
+        const listed = prompts.find((p) => p.id === id);
+        const expectedVersion = openTab?.version ?? listed?.version;
+        if (!listed || expectedVersion === undefined) return;
+        const updated = await savePromptMutation.mutateAsync({ id, purpose: listed.purpose, title, expectedVersion });
         setTabs((prev) =>
           prev.map((tab) =>
             tab.promptId === id
@@ -587,22 +734,42 @@ export default function AiWorkspacePage() {
           ),
         );
       }}
-      onTogglePin={(id, pinned) => togglePinMutation.mutate({ id, pinned })}
-      onDuplicatePrompt={async (id) => {
-        const copy = await duplicatePromptMutation.mutateAsync({ id });
-        openPromptInTab(copy);
+      onTogglePin={(id, pinned) => {
+        const listed = prompts.find((p) => p.id === id);
+        if (!listed) return;
+        togglePinMutation.mutate(
+          { id, pinned, expectedVersion: listed.version },
+          { onError: (error) => setEditorNotice(describePromptError(error)) },
+        );
       }}
+      onDuplicatePrompt={(id) => void handleDuplicate(id)}
       onArchivePrompt={(id, archived) => {
-        archivePromptMutation.mutate({ id, archived });
-        if (archived) {
-          const openTab = tabs.find((tab) => tab.promptId === id);
-          if (openTab) handleCloseTab(openTab.tabId);
-        }
+        setEditorNotice(null);
+        archivePromptMutation.mutate(
+          { id, archived },
+          {
+            onSuccess: () => {
+              if (archived) {
+                const openTab = tabsRef.current.find((tab) => tab.promptId === id);
+                if (openTab) handleCloseTab(openTab.tabId);
+              }
+            },
+            onError: (error) => setEditorNotice(describePromptError(error)),
+          },
+        );
       }}
       onDeletePrompt={(id) => {
-        deletePromptMutation.mutate({ id });
-        const openTab = tabs.find((tab) => tab.promptId === id);
-        if (openTab) handleCloseTab(openTab.tabId);
+        setEditorNotice(null);
+        deletePromptMutation.mutate(
+          { id },
+          {
+            onSuccess: () => {
+              const openTab = tabsRef.current.find((tab) => tab.promptId === id);
+              if (openTab) handleCloseTab(openTab.tabId);
+            },
+            onError: (error) => setEditorNotice(describePromptError(error)),
+          },
+        );
       }}
       searchInputRef={searchInputRef}
       createTriggerRef={createTriggerRef}
@@ -610,7 +777,9 @@ export default function AiWorkspacePage() {
     />
   );
 
-  const activeRunResult = activeTab ? runsByTab[activeTab.tabId] ?? null : null;
+  const activeRun = activeTab ? runsByTab[activeTab.tabId] ?? null : null;
+  const activeRunError = activeTab && runError?.tabId === activeTab.tabId ? runError.error : null;
+  const confirmShort = !!runConfirm?.estimate.enabled && runConfirm.estimate.available < runConfirm.estimate.credits;
 
   return (
     <div className="aiw-page" data-mobile-tab={mobileTab}>
@@ -639,8 +808,12 @@ export default function AiWorkspacePage() {
                 value={classId}
                 onChange={(e) => setClassId(e.target.value)}
                 aria-label={t.classLabel}
+                disabled={classes.length === 0}
               >
-                {MOCK_CLASSES.map((c) => (
+                {classes.length === 0 && (
+                  <option value="">{classesQuery.isPending ? t.loadingOption : t.noClasses}</option>
+                )}
+                {classes.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
@@ -652,11 +825,15 @@ export default function AiWorkspacePage() {
               <span>{t.lessonLabel}</span>
               <select
                 ref={lessonSelectRef}
-                value={lessonId}
+                value={activeLesson ? lessonId : ""}
                 onChange={(e) => setLessonId(e.target.value)}
                 aria-label={t.lessonLabel}
+                disabled={lessons.length === 0}
               >
-                {MOCK_LESSONS.map((l) => (
+                {lessons.length === 0 && (
+                  <option value="">{classId && lessonsQuery.isPending ? t.loadingOption : classId ? t.noLessons : t.noClasses}</option>
+                )}
+                {lessons.map((l) => (
                   <option key={l.id} value={l.id}>
                     {t.gradeShort(l.grade)} · {l.title}
                   </option>
@@ -779,48 +956,47 @@ export default function AiWorkspacePage() {
               lesson={activeLesson}
               historyOpen={historyOpen}
               isSaving={savePromptMutation.isPending}
-              isRunning={runPromptMutation.isPending}
+              isRunning={isRunning}
               saveConflict={saveConflict}
+              saveError={editorNotice}
               tabLimitNotice={tabLimitNotice}
               onSelectTab={(id) => {
                 setSaveConflict(false);
+                setEditorNotice(null);
                 setActiveTabId(id);
+                restoreTabRun(id);
               }}
               onCloseTab={handleCloseTab}
               onNewPrompt={() => createTriggerRef.current?.()}
               onChangeTitle={(tabId, title) =>
                 setTabs((prev) => prev.map((item) => (item.tabId === tabId ? { ...item, title } : item)))
               }
-              onChangeBody={(tabId, body) =>
-                setTabs((prev) => prev.map((item) => (item.tabId === tabId ? { ...item, body } : item)))
-              }
+              onChangeBody={(tabId, body) => {
+                // A save error describes the old text; editing it makes the notice stale.
+                setEditorNotice(null);
+                setTabs((prev) => prev.map((item) => (item.tabId === tabId ? { ...item, body } : item)));
+              }}
               onChangeDefaults={(tabId, defaults: PromptDefaults) =>
                 setTabs((prev) => prev.map((item) => (item.tabId === tabId ? { ...item, defaults } : item)))
               }
               onSaveTab={handleSaveTab}
               onReloadTab={handleReloadTab}
               onRunTab={handleRunTab}
-              onDuplicateTemplate={async (promptId) => {
-                const copy = await duplicatePromptMutation.mutateAsync({ id: promptId });
-                openPromptInTab(copy);
-              }}
+              onDuplicateTemplate={(promptId) => void handleDuplicate(promptId)}
               onToggleHistory={setHistoryOpen}
-              onRestoreVersion={async (promptId, versionId) => {
-                const updated = await restoreVersionMutation.mutateAsync({ promptId, versionId });
-                setTabs((prev) =>
-                  prev.map((item) =>
-                    item.promptId === promptId
-                      ? {
-                          ...item,
-                          body: updated.body,
-                          savedBody: updated.body,
-                          defaults: { ...updated.defaults },
-                          savedDefaults: { ...updated.defaults },
-                          version: updated.version,
-                        }
-                      : item,
-                  ),
-                );
+              onRestoreVersion={async (promptId, version) => {
+                const openTab = tabsRef.current.find((item) => item.promptId === promptId);
+                const expectedVersion = openTab?.version ?? prompts.find((p) => p.id === promptId)?.version;
+                if (expectedVersion === undefined) return;
+                setEditorNotice(null);
+                try {
+                  const updated = await restoreVersionMutation.mutateAsync({ promptId, version, expectedVersion });
+                  setSaveConflict(false);
+                  if (openTab) applySavedPrompt(openTab.tabId, updated);
+                } catch (error) {
+                  if (isVersionConflict(error)) setSaveConflict(true);
+                  else setEditorNotice(describePromptError(error));
+                }
               }}
               isRestoringVersion={restoreVersionMutation.isPending}
               onLintUpdate={handleLintUpdate}
@@ -865,6 +1041,8 @@ export default function AiWorkspacePage() {
           <div className="aiw-pane-right">
             <PromptChat
               promptId={activeTab?.promptId ?? null}
+              classId={classId}
+              lessonId={activeLesson?.id ?? ""}
               selectedThreadId={selectedThreadId}
               onSelectThread={setSelectedThreadId}
               currentPromptBody={activeTab?.body ?? ""}
@@ -889,8 +1067,10 @@ export default function AiWorkspacePage() {
             onHeightChange={(nextHeight) => updateLayout({ bottomHeight: nextHeight })}
             activeTab={resultTab}
             onTabChange={setResultTab}
-            runResult={activeRunResult}
-            isRunning={runPromptMutation.isPending}
+            run={activeRun}
+            isRunning={isRunning}
+            runError={activeRunError}
+            lessons={lessons}
             lintFindings={lintSummary.findings}
             resolvedLength={lintSummary.resolvedLength}
             unknownCount={lintSummary.unknownCount}
@@ -958,6 +1138,8 @@ export default function AiWorkspacePage() {
             </div>
             <PromptChat
               promptId={activeTab?.promptId ?? null}
+              classId={classId}
+              lessonId={activeLesson?.id ?? ""}
               selectedThreadId={selectedThreadId}
               onSelectThread={setSelectedThreadId}
               currentPromptBody={activeTab?.body ?? ""}
@@ -1028,7 +1210,7 @@ export default function AiWorkspacePage() {
                   } else if (paletteMode === "prompts") {
                     const p = palettePromptOptions[paletteIndex];
                     if (p) {
-                      openPromptInTab(p);
+                      void openPromptInTab(p);
                       setPaletteOpen(false);
                     }
                   } else {
@@ -1077,7 +1259,7 @@ export default function AiWorkspacePage() {
                       aria-selected={idx === paletteIndex}
                       className={`aiw-palette-item${idx === paletteIndex ? " is-active" : ""}`}
                       onClick={() => {
-                        openPromptInTab(p);
+                        void openPromptInTab(p);
                         setPaletteOpen(false);
                       }}
                     >
@@ -1110,6 +1292,59 @@ export default function AiWorkspacePage() {
                     </button>
                   ))
                 ))}
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Confirm sheet: only when credits are on (estimate + balance) or the content check has warnings */}
+      {runConfirm && (
+        <Modal title={t.confirmRunTitle} onClose={() => setRunConfirm(null)}>
+          <div className="aiw-modal-form">
+            {runConfirm.warnings.length > 0 && (
+              <>
+                <p className="aiw-modal-desc">{t.confirmRunLead}</p>
+                <ul className="aiw-lint-list">
+                  {runConfirm.warnings.map((w, idx) => (
+                    <li key={idx} className="aiw-lint-item is-warning">
+                      <AlertTriangle size={14} aria-hidden="true" />
+                      <span>{locale === "en" ? w.messageEn : w.messageVi}</span>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {runConfirm.estimate.enabled && (
+              <>
+                {runConfirm.warnings.length === 0 && <p className="aiw-modal-desc">{t.confirmRunCreditsLead}</p>}
+                <p className="aiw-muted-note" role="status">
+                  {t.confirmRunCredits(runConfirm.estimate.credits, runConfirm.estimate.available)}
+                </p>
+                {confirmShort && (
+                  <p className="aiw-notice is-error" role="alert">
+                    {t.confirmRunShort(runConfirm.estimate.credits, runConfirm.estimate.available)}
+                  </p>
+                )}
+                {runConfirm.changed && (
+                  <p className="aiw-notice is-warning" role="alert">
+                    {t.confirmRunChanged(runConfirm.estimate.credits)}
+                  </p>
+                )}
+              </>
+            )}
+            <div className="aiw-modal-actions">
+              <button type="button" className="aiw-btn aiw-btn-secondary" onClick={() => setRunConfirm(null)}>
+                {t.cancel}
+              </button>
+              <button
+                type="button"
+                className="aiw-btn aiw-btn-primary"
+                disabled={confirmShort || runPromptMutation.isPending}
+                onClick={() => void executeRun(runConfirm, runConfirm)}
+              >
+                <Play size={15} aria-hidden="true" />
+                <span>{t.confirmRunBtn}</span>
+              </button>
             </div>
           </div>
         </Modal>

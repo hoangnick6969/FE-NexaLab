@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Archive,
   ArchiveRestore,
   ChevronDown,
@@ -20,7 +21,7 @@ import {
 } from "lucide-react";
 import { Modal } from "../../components/ui";
 import { defineText } from "../../i18n";
-import type { PromptPurpose, PromptRecord } from "./workspace-mocks";
+import { describePromptError, type PromptPurpose, type PromptRecord } from "./workspace-hooks";
 
 const text = defineText({
   vi: {
@@ -112,8 +113,9 @@ export interface PromptLibraryProps {
   search: string;
   onSearchChange: (q: string) => void;
   onSelectPrompt: (prompt: PromptRecord) => void;
-  onCreatePrompt: (input: { title: string; purpose: PromptPurpose }) => void;
-  onRenamePrompt: (id: string, title: string) => void;
+  /** Rejects with the API error (409 PROMPT_TITLE_TAKEN / PROMPT_LIMIT_REACHED) so the dialog stays open and says why. */
+  onCreatePrompt: (input: { title: string; purpose: PromptPurpose }) => Promise<void> | void;
+  onRenamePrompt: (id: string, title: string) => Promise<void> | void;
   onTogglePin: (id: string, pinned: boolean) => void;
   onDuplicatePrompt: (id: string) => void;
   onArchivePrompt: (id: string, archived: boolean) => void;
@@ -155,11 +157,14 @@ export function PromptLibrary({
   const [createOpen, setCreateOpen] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newPurpose, setNewPurpose] = useState<PromptPurpose>("GENERATE_RESOURCE");
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formPending, setFormPending] = useState(false);
   const menuContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (createTriggerRef) {
       createTriggerRef.current = () => {
+        setFormError(null);
         setNewTitle("");
         setNewPurpose("GENERATE_RESOURCE");
         setCreateOpen(true);
@@ -222,7 +227,7 @@ export function PromptLibrary({
 
   const filteredSystem = useMemo(() => {
     return systemTemplates.filter(
-      (s) => !query || s.title.toLowerCase().includes(query) || s.body.toLowerCase().includes(query),
+      (s) => !query || s.title.toLowerCase().includes(query) || (s.summary ?? "").toLowerCase().includes(query),
     );
   }, [systemTemplates, query]);
 
@@ -283,6 +288,7 @@ export function PromptLibrary({
                   className="aiw-lib-menu-item"
                   onClick={() => {
                     setMenuOpenId(null);
+                    setFormError(null);
                     setRenameTarget(item);
                     setRenameValue(item.title);
                   }}
@@ -358,6 +364,7 @@ export function PromptLibrary({
           type="button"
           className="aiw-btn aiw-btn-primary aiw-btn-sm"
           onClick={() => {
+            setFormError(null);
             setNewTitle("");
             setNewPurpose("GENERATE_RESOURCE");
             setCreateOpen(true);
@@ -490,10 +497,19 @@ export function PromptLibrary({
         <Modal title={t.createModalTitle} onClose={() => setCreateOpen(false)}>
           <form
             className="aiw-modal-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              onCreatePrompt({ title: newTitle, purpose: newPurpose });
-              setCreateOpen(false);
+              if (!newTitle.trim() || formPending) return;
+              setFormPending(true);
+              setFormError(null);
+              try {
+                await onCreatePrompt({ title: newTitle.trim(), purpose: newPurpose });
+                setCreateOpen(false);
+              } catch (error) {
+                setFormError(describePromptError(error)?.message ?? null);
+              } finally {
+                setFormPending(false);
+              }
             }}
           >
             <label className="aiw-field">
@@ -502,6 +518,7 @@ export function PromptLibrary({
                 autoFocus
                 type="text"
                 required
+                maxLength={120}
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
                 placeholder={t.promptNamePlaceholder}
@@ -520,11 +537,17 @@ export function PromptLibrary({
                 ))}
               </select>
             </label>
+            {formError && (
+              <div className="aiw-notice is-error" role="alert">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>{formError}</span>
+              </div>
+            )}
             <div className="aiw-modal-actions">
               <button type="button" className="aiw-btn aiw-btn-secondary" onClick={() => setCreateOpen(false)}>
                 {t.cancel}
               </button>
-              <button type="submit" className="aiw-btn aiw-btn-primary">
+              <button type="submit" className="aiw-btn aiw-btn-primary" disabled={formPending}>
                 {t.createBtn}
               </button>
             </div>
@@ -536,11 +559,18 @@ export function PromptLibrary({
         <Modal title={t.renameModalTitle} onClose={() => setRenameTarget(null)}>
           <form
             className="aiw-modal-form"
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              if (renameValue.trim()) {
-                onRenamePrompt(renameTarget.id, renameValue.trim());
+              if (!renameValue.trim() || formPending) return;
+              setFormPending(true);
+              setFormError(null);
+              try {
+                await onRenamePrompt(renameTarget.id, renameValue.trim());
                 setRenameTarget(null);
+              } catch (error) {
+                setFormError(describePromptError(error)?.message ?? null);
+              } finally {
+                setFormPending(false);
               }
             }}
           >
@@ -550,15 +580,22 @@ export function PromptLibrary({
                 autoFocus
                 type="text"
                 required
+                maxLength={120}
                 value={renameValue}
                 onChange={(e) => setRenameValue(e.target.value)}
               />
             </label>
+            {formError && (
+              <div className="aiw-notice is-error" role="alert">
+                <AlertCircle size={15} aria-hidden="true" />
+                <span>{formError}</span>
+              </div>
+            )}
             <div className="aiw-modal-actions">
               <button type="button" className="aiw-btn aiw-btn-secondary" onClick={() => setRenameTarget(null)}>
                 {t.cancel}
               </button>
-              <button type="submit" className="aiw-btn aiw-btn-primary">
+              <button type="submit" className="aiw-btn aiw-btn-primary" disabled={formPending}>
                 {t.saveName}
               </button>
             </div>

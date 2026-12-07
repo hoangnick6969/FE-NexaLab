@@ -1157,6 +1157,10 @@
   gap: 6px;
 }
 
+.aiw-chat-title-row .aiw-chat-clear {
+  margin-left: auto;
+}
+
 .aiw-chat-thread-bar {
   display: flex;
   align-items: center;
@@ -1469,6 +1473,17 @@
 
 .aiw-result-status.is-done {
   color: var(--green);
+}
+
+/* Real run result (F1 step 2a): status line + the reused Studio review pieces */
+.aiw-run-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.aiw-run-result .aiw-result-status {
+  flex-wrap: wrap;
 }
 
 .aiw-result-list-label,
