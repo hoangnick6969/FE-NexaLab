@@ -1,13 +1,16 @@
-import { useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Coins, Gift, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Coins, Gift, Plus, X } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
 import { PageHeading } from "../../components/PageHeading";
 import { Badge, Empty, ErrorBox, PageLoader } from "../../components/ui";
 import { defineText, formatDateTime } from "../../i18n";
 import { fetchMyCredits, type CreditTransaction } from "./credits-api";
 import { historyAmount } from "./credits-view";
+import TopUpHistory from "./TopUpHistory";
 import "./credits.css";
+
+const TopUpDialog = lazy(() => import("./TopUpDialog"));
 
 const STARTER_BANNER_DISMISSED_KEY = "nexalab.starterBanner.dismissed";
 
@@ -40,6 +43,7 @@ const text = defineText({
     loadMore: "Xem thêm",
     loading: "Đang tải…",
     back: "Quay lại lớp học",
+    topUp: "Nạp tín dụng",
     origins: {
       STARTER: "Quà khởi đầu (miễn phí)",
       PAYMENT: "Nạp tín dụng",
@@ -72,6 +76,7 @@ const text = defineText({
     loadMore: "Show more",
     loading: "Loading…",
     back: "Back to classes",
+    topUp: "Top up credits",
     origins: {
       STARTER: "Starter gift (free)",
       PAYMENT: "Credit top-up",
@@ -90,7 +95,35 @@ const text = defineText({
 /** Teacher credit balance and history (TAI5-T5). Credits only; teacher route, loaded on demand. */
 export default function TeacherCredits() {
   const t = text();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [bannerDismissed, setBannerDismissed] = useState(readBannerDismissed);
+  const orderParam = searchParams.get("order");
+  const paypalReturnParam = searchParams.get("paypal") === "return";
+  const [dialog, setDialog] = useState<{ open: boolean; orderId: string | null; paypalReturn: boolean }>(() => ({
+    open: Boolean(orderParam),
+    orderId: orderParam,
+    paypalReturn: paypalReturnParam,
+  }));
+
+  useEffect(() => {
+    if (!orderParam) return;
+    setDialog({ open: true, orderId: orderParam, paypalReturn: paypalReturnParam });
+  }, [orderParam, paypalReturnParam]);
+
+  function openNewTopUp() {
+    setDialog({ open: true, orderId: null, paypalReturn: false });
+  }
+
+  function closeTopUp() {
+    setDialog({ open: false, orderId: null, paypalReturn: false });
+    if (searchParams.has("order") || searchParams.has("paypal")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("order");
+      next.delete("paypal");
+      setSearchParams(next, { replace: true });
+    }
+  }
+
   const query = useInfiniteQuery({
     queryKey: ["my-credits", "history"],
     queryFn: ({ pageParam }) => fetchMyCredits(pageParam),
@@ -111,7 +144,19 @@ export default function TeacherCredits() {
 
   return (
     <section className="credits-page" aria-labelledby="credits-title">
-      <PageHeading eyebrow={t.eyebrow} title={t.title} description={t.description} />
+      <PageHeading
+        eyebrow={t.eyebrow}
+        title={t.title}
+        description={t.description}
+        action={
+          first?.enabled ? (
+            <button type="button" className="primary credits-topup-btn" onClick={openNewTopUp}>
+              <Plus size={16} aria-hidden="true" />
+              {t.topUp}
+            </button>
+          ) : undefined
+        }
+      />
       <ErrorBox error={query.error} />
       {query.isLoading && <PageLoader message={t.loading} />}
       {first && !first.enabled && <Empty>{t.disabled}</Empty>}
@@ -189,7 +234,23 @@ export default function TeacherCredits() {
               {query.isFetchingNextPage ? t.loading : t.loadMore}
             </button>
           )}
+          <TopUpHistory
+            onOpenOrder={(order) => setDialog({ open: true, orderId: order.id, paypalReturn: false })}
+          />
         </>
+      )}
+      {dialog.open && (
+        <Suspense fallback={null}>
+          <TopUpDialog
+            open={dialog.open}
+            onClose={closeTopUp}
+            initialOrderId={dialog.orderId}
+            paypalReturn={dialog.paypalReturn}
+            onOrderPaid={() => {
+              void query.refetch();
+            }}
+          />
+        </Suspense>
       )}
       <p><Link className="tiny" to="/classes">{t.back}</Link></p>
     </section>

@@ -1,0 +1,68 @@
+/* F3 admin "Doanh thu" tab (admin revenue chunk only). Tokens from src/tokens.css only; dark-theme safe. */
+.rev { display: grid; gap: 0; min-width: 0; }
+.rev .panel { min-width: 0; }
+.rev h2 { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rev-lead { margin: 4px 0 0; max-width: 70ch; }
+.rev-year { min-width: 120px; }
+.rev-year select { min-height: 36px; }
+
+.rev button:focus-visible,
+.rev select:focus-visible,
+.rev input:focus-visible { outline: 2px solid var(--line-focus); outline-offset: 2px; }
+
+/* KPI cards */
+.rev-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: 16px 0; }
+.rev-kpi { display: grid; gap: 6px; align-content: start; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); min-width: 0; }
+.rev-kpi strong { font-family: var(--font-display); font-size: 24px; color: var(--text); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.rev-kpi-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.rev-kpi.is-alert { border-color: var(--nx-signal); }
+.rev-kpi.is-alert strong { color: var(--nx-signal); }
+.rev-change { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+.rev-change.is-up { color: var(--green); }
+.rev-change.is-down { color: var(--nx-signal); }
+
+/* 12-month bar chart (CSS only; the accessible table carries the numbers). */
+.rev-chart { margin: 0; display: grid; gap: 10px; }
+.rev-chart-title { font-size: 13px; font-weight: 600; color: var(--text); }
+.rev-bars { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; align-items: end; height: 200px; padding: 8px 0 0; border-bottom: 1px solid var(--line); }
+.rev-bar-col { display: grid; grid-template-rows: 1fr auto; gap: 6px; height: 100%; min-width: 0; }
+.rev-bar-track { position: relative; display: flex; align-items: flex-end; height: 100%; }
+.rev-bar { width: 100%; min-height: 0; border-radius: 6px 6px 0 0; background: var(--brand); transition: height var(--dur-short) var(--ease-out); }
+.rev-bar-col:hover .rev-bar { background: var(--brand-hover); }
+.rev-bar.is-zero { height: 2px !important; background: var(--line); }
+.rev-bar-label { font-size: 11px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Orders and review tables */
+.rev-export { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; }
+.rev-table-wrap { overflow-x: auto; max-width: 100%; }
+.rev-table td { vertical-align: top; }
+.rev-mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; overflow-wrap: anywhere; }
+.rev-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rev-sub { display: block; }
+.rev-note { min-width: 220px; max-width: 360px; }
+.rev-teacher { display: grid; justify-items: start; gap: 0; min-height: 36px; padding: 4px 0; text-align: left; color: var(--brand-ink); }
+.rev-teacher span { text-decoration: underline; text-underline-offset: 2px; font-weight: 600; }
+.rev-teacher small { font-size: 10px; }
+.rev-teacher:hover span { color: var(--text); }
+
+@media (max-width: 640px) {
+  .rev-kpis { grid-template-columns: 1fr 1fr; }
+  .rev-kpi strong { font-size: 19px; }
+  .rev-year { flex: 1 1 100%; }
+  .rev-bars { gap: 3px; height: 160px; }
+  .rev-bar-label { font-size: 9px; }
+
+  /* Phone: rows become stacked cards so the page never scrolls sideways. */
+  .rev-table-wrap { overflow-x: visible; }
+  .rev-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .rev-table, .rev-table tbody, .rev-table tr, .rev-table td { display: block; width: 100%; }
+  .rev-table tr { padding: 10px 12px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .rev-table td { display: grid; grid-template-columns: minmax(96px, 38%) minmax(0, 1fr); gap: 8px; padding: 4px 0; border: 0; }
+  .rev-table td::before { content: attr(data-label); font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); }
+  .rev-num { white-space: normal; }
+  .rev-note { min-width: 0; max-width: none; }
+}
+
+@media (max-width: 380px) {
+  .rev-kpis { grid-template-columns: 1fr; }
+}

@@ -94,6 +94,8 @@ const LabLibrary = lazy(() => import("../features/labs/LabLibrary").then((m) => 
 // TAI-05 teacher AI credits: loaded on demand for teachers only, so the entry, student and parent bundles never carry it.
 const TeacherCredits = lazy(() => import("../features/credits/TeacherCredits"));
 const TeacherCreditsNav = lazy(() => import("../features/credits/TeacherCreditsNav"));
+// F3 fake pay page (what the QR points to in fake payment mode); the API answers 404 outside dev/fake mode.
+const FakePayPage = lazy(() => import("../features/credits/FakePayPage"));
 const AiWorkspacePage = lazy(() => import("../features/ai-workspace/AiWorkspacePage"));
 
 export const Lab = lazy(() => import("../features/labs/Lab"));
@@ -447,6 +449,7 @@ export default function App() {
               <Route path="/progress" element={["STUDENT", "PARENT"].includes(user.role) ? <ProgressPage /> : <Navigate to={user.role === "TEACHER" ? "/classes" : "/"} replace />} />
               <Route path="/saved" element={user.role === "STUDENT" ? <Saved /> : <Navigate to="/" replace />} />
               <Route path="/credits" element={user.role === "TEACHER" ? <TeacherCredits /> : <Navigate to="/" replace />} />
+              <Route path="/dev/pay/:orderId" element={user.role === "TEACHER" ? <FakePayPage /> : <Navigate to="/" replace />} />
               <Route path="/teacher/ai-workspace" element={user.role === "TEACHER" ? <AiWorkspacePage /> : <Navigate to="/" replace />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/notifications" element={<NotificationsPage />} />

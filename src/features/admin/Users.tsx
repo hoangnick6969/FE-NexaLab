@@ -293,7 +293,7 @@ function CreateUser({ onClose }: { onClose: () => void }) {
   );
 }
 
-function UserDetail({ id, onClose }: { id: string; onClose: () => void }) {
+export function UserDetail({ id, onClose }: { id: string; onClose: () => void }) {
   const q = useQuery({ queryKey: ["admin", "user", id], queryFn: () => api(`/admin/users/${id}`) });
   const [dialog, setDialog] = useState<null | "disable" | "reactivate" | "delete" | "edit">(null);
   const [notice, setNotice] = useState("");
