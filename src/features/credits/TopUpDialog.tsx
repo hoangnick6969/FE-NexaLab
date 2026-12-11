@@ -42,6 +42,7 @@ const text = defineText({
     unit: "tín dụng",
     approxUsd: (usd: string) => `≈ $${usd}`,
     methodHeading: "Phương thức thanh toán",
+    noMethods: "Nạp tín dụng chưa mở: hệ thống chưa cấu hình cổng thanh toán. Hãy liên hệ quản trị viên.",
     methods: {
       MOMO: "MoMo",
       PAYPAL: "PayPal",
@@ -93,6 +94,7 @@ const text = defineText({
     unit: "credits",
     approxUsd: (usd: string) => `≈ $${usd}`,
     methodHeading: "Payment method",
+    noMethods: "Top-up is not open yet: no payment gateway is set up. Please contact an administrator.",
     methods: {
       MOMO: "MoMo",
       PAYPAL: "PayPal",
@@ -358,6 +360,8 @@ function TopUpDialogInner({
               </div>
             )}
 
+            {packsQuery.isSuccess && methods.length === 0 && <p className="notice">{t.noMethods}</p>}
+
             <ErrorBox error={shownPaymentError(createOrder.error)} />
 
             {(capReached || pendingOrders.length > 0) && (
@@ -411,7 +415,7 @@ function TopUpDialogInner({
               <button
                 type="button"
                 className="primary"
-                disabled={!effectivePackId || createOrder.isPending || pendingOrders.length >= 5}
+                disabled={!effectivePackId || methods.length === 0 || createOrder.isPending || pendingOrders.length >= 5}
                 onClick={handleCreateOrder}
               >
                 <QrCode size={16} aria-hidden="true" />
