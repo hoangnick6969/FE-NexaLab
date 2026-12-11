@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Plus, ArrowUpRight, BookOpen, Save } from "lucide-react";
 import { Suspense, lazy, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, idempotencyKey, isApiError, mutate, useAuth, uploadFile } from "../../lib/api";
 import { PageHeading } from "../../components/PageHeading";
 import { Badge, Empty, ErrorBox, Field, Modal, useAction, CardSkeleton, InlineLoader } from "../../components/ui";
@@ -73,6 +73,7 @@ const text = defineText({
     exploreLabs: "Khám phá phòng Lab nền tảng",
     noFilterMatch: "Không có bài học khớp bộ lọc. Hãy bỏ bớt điều kiện lọc hoặc tạo bài riêng cho yêu cầu cần đạt này.",
     editLesson: "Chỉnh sửa bài học",
+    deepLinkMissing: "Không mở được bài học: bài không có trong thư viện của thầy cô hoặc thầy cô không được sửa bài này.",
     copyNotice: "Bản riêng tạo từ một bài khác. Thay đổi ở đây không ảnh hưởng bài gốc hay các lớp khác.",
     lockedNotice: "Bài đang được giao hoặc đã có kết quả học tập: chỉ sửa được thông tin mô tả hoặc lưu trữ. Để đổi nội dung, câu hỏi hay phòng lab, hãy",
     makeCopyLower: "tạo bản riêng",
@@ -163,6 +164,7 @@ const text = defineText({
     exploreLabs: "Explore the foundation labs",
     noFilterMatch: "No lessons match the filter. Remove some filters or create your own lesson for this outcome.",
     editLesson: "Edit lesson",
+    deepLinkMissing: "The lesson could not be opened: it is not in your library or you cannot edit it.",
     copyNotice: "A private copy of another lesson. Changes here do not affect the original or other classes.",
     lockedNotice: "This lesson is assigned or has results: only its description can be edited, or it can be archived. To change content, questions or the lab,",
     makeCopyLower: "make a private copy",
@@ -287,6 +289,31 @@ function LessonsLibrary({ user }: { user: any }) {
   const [search, setSearch] = useState("");
   const navigate = useNavigate();
   const [edit, setEdit] = useState<any>(null);
+  // `?edit=<lessonId>` opens the editor (prompt workspace "Mở trong trình soạn bài học"); with `labJob` and `labClass`
+  // the AI challenge panel opens on that job. The params are consumed once the lesson list is loaded.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [focusJob, setFocusJob] = useState<{ lessonId: string; classId: string; jobId: string } | null>(null);
+  const [deepLinkMissing, setDeepLinkMissing] = useState(false);
+  useEffect(() => {
+    const lessonId = searchParams.get("edit");
+    if (!lessonId || !manage || !q.data) return;
+    const jobId = searchParams.get("labJob");
+    const classId = searchParams.get("labClass");
+    const next = new URLSearchParams(searchParams);
+    ["edit", "labJob", "labClass"].forEach((key) => next.delete(key));
+    setSearchParams(next, { replace: true });
+    const lesson = (q.data as any[]).find((item) => item.id === lessonId);
+    const editable = !!lesson && ((lesson.authorId === user.id && lesson.scope !== "SHARED_LIBRARY") || user.role === "ADMIN");
+    setDeepLinkMissing(!editable);
+    if (!editable) return;
+    setFocusJob(jobId && classId ? { lessonId, classId, jobId } : null);
+    setEdit(lesson);
+  }, [searchParams, q.data, manage]);
+  // The focused job is for that one opening of the editor only.
+  const editing = !!edit;
+  useEffect(() => {
+    if (!editing) setFocusJob(null);
+  }, [editing]);
   const upload = useAction(async (file: File) => {
     const m = await uploadFile(file);
     setEdit((s: any) => ({ ...s, materials: [...s.materials, m] }));
@@ -466,6 +493,7 @@ function LessonsLibrary({ user }: { user: any }) {
         <div className="subject-preview-grid">{subjects.data?.map((subject: any) => <article className="subject-preview-card" key={subject.id}><div className="subject-preview-title"><h3>{subject.name}</h3></div><p>{studentCatalog.some((lesson: any) => lesson.subjectId === subject.id) ? t.hasLessons : t.noLessons}</p></article>)}</div>
       </section>}
       {!manage && <p className="student-lab-catalog-link"><Link to="/labs">{t.exploreLabs} <ArrowUpRight size={16} /></Link></p>}
+      {deepLinkMissing && <p className="notice warning-text" role="alert">{t.deepLinkMissing}</p>}
       {filtersActive && library.data && library.data.items.length === 0 && (
         <Empty>{t.noFilterMatch}</Empty>
       )}
@@ -782,6 +810,7 @@ function LessonsLibrary({ user }: { user: any }) {
                   parameters={library.data?.taxonomy?.challengeParameters}
                   onApplied={(applied) => setEdit((s: any) => ({ ...s, labId: applied.labId, challengeParams: applied.challengeParams }))}
                   onPreview={(id) => setPreviewId(id)}
+                  focusJob={focusJob && focusJob.lessonId === edit.id ? focusJob : undefined}
                 />
               </Suspense>
             )}

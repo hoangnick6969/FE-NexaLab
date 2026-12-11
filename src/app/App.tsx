@@ -1,4 +1,4 @@
-import { Atom, LayoutDashboard, FlaskConical, BookOpen, Users, ChartNoAxesCombined, LogOut, Settings, GraduationCap, ClipboardList, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Atom, LayoutDashboard, FlaskConical, BookOpen, Users, ChartNoAxesCombined, LogOut, Settings, GraduationCap, ClipboardList, PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
 import { Suspense, lazy, useEffect, useLayoutEffect, useState } from "react";
 import { Routes, Route, NavLink, Navigate, useLocation, Link } from "react-router-dom";
 import { api, useAuth, restore } from "../lib/api";
@@ -94,6 +94,9 @@ const LabLibrary = lazy(() => import("../features/labs/LabLibrary").then((m) => 
 // TAI-05 teacher AI credits: loaded on demand for teachers only, so the entry, student and parent bundles never carry it.
 const TeacherCredits = lazy(() => import("../features/credits/TeacherCredits"));
 const TeacherCreditsNav = lazy(() => import("../features/credits/TeacherCreditsNav"));
+// F3 fake pay page (what the QR points to in fake payment mode); the API answers 404 outside dev/fake mode.
+const FakePayPage = lazy(() => import("../features/credits/FakePayPage"));
+const AiWorkspacePage = lazy(() => import("../features/ai-workspace/AiWorkspacePage"));
 
 export const Lab = lazy(() => import("../features/labs/Lab"));
 
@@ -119,6 +122,7 @@ const text = defineText({
     overview: "Tổng quan",
     lessonLibrary: "Thư viện bài học",
     myClasses: "Lớp học của tôi",
+    aiWorkspace: "Không gian prompt",
     childProgress: "Tiến độ của con",
     learningProgress: "Tiến độ học tập",
     admin: "Quản trị",
@@ -154,6 +158,7 @@ const text = defineText({
     overview: "Overview",
     lessonLibrary: "Lesson library",
     myClasses: "My classes",
+    aiWorkspace: "Prompt workspace",
     childProgress: "My child's progress",
     learningProgress: "Learning progress",
     admin: "Administration",
@@ -347,6 +352,7 @@ export default function App() {
               <NavLink end to="/" title={t.overview}><LayoutDashboard /><span className="nav-text">{t.overview}</span></NavLink>
               {user.role === "TEACHER" && <NavLink to="/class-labs" title={t.classLab}><FlaskConical /><span className="nav-text">{t.classLab}</span></NavLink>}
               {user.role === "TEACHER" && <NavLink to="/classes" title={t.myClasses}><Users /><span className="nav-text">{t.myClasses}</span></NavLink>}
+              {user.role === "TEACHER" && <NavLink to="/teacher/ai-workspace" title={t.aiWorkspace}><Sparkles /><span className="nav-text">{t.aiWorkspace}</span></NavLink>}
               {user.role === "TEACHER" && <Suspense fallback={null}><TeacherCreditsNav /></Suspense>}
               {user.role !== "PARENT" && <NavLink to="/lessons" title={t.lessonLibrary}><BookOpen /><span className="nav-text">{t.lessonLibrary}</span></NavLink>}
               {user.role === "PARENT" && <NavLink to="/progress" title={t.childProgress}><ChartNoAxesCombined /><span className="nav-text">{t.childProgress}</span></NavLink>}
@@ -443,6 +449,8 @@ export default function App() {
               <Route path="/progress" element={["STUDENT", "PARENT"].includes(user.role) ? <ProgressPage /> : <Navigate to={user.role === "TEACHER" ? "/classes" : "/"} replace />} />
               <Route path="/saved" element={user.role === "STUDENT" ? <Saved /> : <Navigate to="/" replace />} />
               <Route path="/credits" element={user.role === "TEACHER" ? <TeacherCredits /> : <Navigate to="/" replace />} />
+              <Route path="/dev/pay/:orderId" element={user.role === "TEACHER" ? <FakePayPage /> : <Navigate to="/" replace />} />
+              <Route path="/teacher/ai-workspace" element={user.role === "TEACHER" ? <AiWorkspacePage /> : <Navigate to="/" replace />} />
               <Route path="/settings" element={<SettingsPage />} />
               <Route path="/notifications" element={<NotificationsPage />} />
               <Route
