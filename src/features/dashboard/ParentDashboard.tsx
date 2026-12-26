@@ -4,6 +4,7 @@ import { api } from "../../lib/api";
 import { Empty } from "../../components/ui";
 import { PageHeading } from "../../components/PageHeading";
 import { LoadError } from "../classes/class-ui";
+import { type CompanionSummary } from "../progress/ParentCompanionPanels";
 import { ParentOverviewSkeleton } from "../progress/ParentSkeletons";
 import { defineText } from "../../i18n";
 import "../progress/parent.css";
@@ -31,6 +32,9 @@ const text = defineText({
     labsDone: "lab hoàn thành",
     attempts: "lần thử",
     overdue: "bài quá hạn",
+    teacherLine: (names: string) => `Giáo viên phụ trách: ${names}`,
+    understandingLine: (level: string) => `Mức hiểu lab: ${level}`,
+    levels: { solid: "Nắm vững", developing: "Đang tiến bộ", needs_support: "Cần hỗ trợ thêm", new: "Chưa bắt đầu" } as Record<string, string>,
     loading: "Đang tải tiến độ của con…",
     loadFailed: "học sinh đã liên kết",
   },
@@ -50,6 +54,9 @@ const text = defineText({
     labsDone: "labs completed",
     attempts: "attempts",
     overdue: "overdue",
+    teacherLine: (names: string) => `Teacher: ${names}`,
+    understandingLine: (level: string) => `Lab understanding: ${level}`,
+    levels: { solid: "Solid", developing: "Developing", needs_support: "Needs support", new: "Not started" } as Record<string, string>,
     loading: "Loading your child's progress…",
     loadFailed: "linked students",
   },
@@ -63,6 +70,7 @@ export function ParentDashboard() {
   const list = children.data ?? [];
   const progress = useQueries({ queries: list.map((c) => ({ queryKey: ["progress", c.student.id], queryFn: () => api<ChildProgress>("/children/" + c.student.id + "/progress") })) });
   const notices = useQueries({ queries: list.map((c) => ({ queryKey: ["assignment-notices", c.student.id], queryFn: () => api<Notice[]>("/children/" + c.student.id + "/assignment-notices") })) });
+  const companions = useQueries({ queries: list.map((c) => ({ queryKey: ["companion-summary", c.student.id], queryFn: () => api<CompanionSummary>("/children/" + c.student.id + "/companion-summary") })) });
 
   const loading = children.isLoading || status.isLoading;
   const settingUp = status.data && (!status.data.emailVerified || !status.data.consent);
@@ -103,6 +111,8 @@ export function ParentDashboard() {
               const done = labs.filter((lab) => lab.status === "completed").length;
               const attempts = labs.reduce((sum, lab) => sum + (lab.attemptsCount ?? 0), 0);
               const overdue = notices[i]?.data?.length ?? 0;
+              const companion = companions[i]?.data;
+              const teacherNames = companion?.teacherSupport.classes.map((cls) => `${cls.teacherName} (${cls.className})`).join(", ");
               const ready = !progress[i]?.isPending && !notices[i]?.isPending;
               return (
                 <article key={c.student.id} className="pp-child">
@@ -115,6 +125,12 @@ export function ParentDashboard() {
                     <div><dt>{t.attempts}</dt><dd>{ready ? attempts : "…"}</dd></div>
                     <div className={overdue > 0 ? "is-signal" : ""}><dt>{t.overdue}</dt><dd>{ready ? overdue : "…"}</dd></div>
                   </dl>
+                  {companion && (
+                    <div className="pp-child-meta">
+                      <p>{t.understandingLine(t.levels[companion.understanding.overallLevel] ?? companion.understanding.overallLevel)}</p>
+                      {teacherNames && <p>{t.teacherLine(teacherNames)}</p>}
+                    </div>
+                  )}
                   <Link className="primary pp-btn" to={`/progress?child=${encodeURIComponent(c.student.id)}`}>{t.open}</Link>
                 </article>
               );

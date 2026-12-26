@@ -1,13 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api, useAuth } from "../../lib/api";
 import { PageHeading } from "../../components/PageHeading";
-import { Empty, ErrorBox, Field, useAction, verdictLabel } from "../../components/ui";
+import { Empty, ErrorBox, Field, Modal, useAction, verdictLabel } from "../../components/ui";
 import { StudentProgress } from "./StudentProgress";
 import { dateTime } from "../../lib/test-status";
 import { defineText, formatDateTime } from "../../i18n";
 import { HelpSeekingPanel } from "./HelpSeekingPanel";
+import { ParentCompanionPanels } from "./ParentCompanionPanels";
 import { ParentLabsSkeleton, ParentRowsSkeleton } from "./ParentSkeletons";
 import "./parent.css";
 
@@ -25,6 +26,15 @@ const text = defineText({
     consentDone: "Đã chấp thuận theo dõi tiến độ",
     consentMissing: "Chưa chấp thuận theo dõi tiến độ",
     consentSaved: "Đã ghi nhận chấp thuận.",
+    consentViewTerms: "Xem điều khoản",
+    consentWithdraw: "Rút lại chấp thuận",
+    consentWithdrawn: "Đã rút lại chấp thuận. Quyền xem tiến độ đã tạm dừng; dữ liệu học tập của con vẫn được giữ nguyên.",
+    consentConfirmWithdraw: "Rút lại chấp thuận theo dõi tiến độ? Bạn sẽ tạm ngừng xem dữ liệu của con cho tới khi chấp thuận lại.",
+    consentVersion: (v: string) => `Phiên bản: ${v}`,
+    consentCheck: "Tôi đã đọc và đồng ý với các điều khoản theo dõi tiến độ học tập nêu trên.",
+    consentSubmit: "Xác nhận chấp thuận",
+    consentClose: "Đóng",
+    consentLoading: "Đang tải điều khoản…",
     pendingTitle: "Liên kết đang chờ kích hoạt",
     pendingHint: "Liên kết được kích hoạt khi bạn đã xác minh email và chấp thuận theo dõi tiến độ.",
     linkedPending: "Đã nhận mã. Liên kết đang chờ: hãy xác minh email và chấp thuận theo dõi tiến độ.",
@@ -51,16 +61,25 @@ const text = defineText({
     labs: { circuit: "Mạch điện", eye: "Mắt người", chemistry: "Phản ứng hóa học" } as Record<string, string>,
     scoreAttempts: (score: number, n: number) => `${score} điểm · ${n} lần thử`,
     highestHint: (level: number) => `Mức trợ giúp cao nhất: ${level}/4`,
-    history: "Lịch sử thực hành",
+    history: "Lịch sử học tập (Quiz & Thực hành)",
+    filterAll: "Tất cả",
+    filterQuiz: "Quiz lý thuyết",
+    filterPractical: "Thực hành lab",
+    kindQuiz: "Quiz",
+    kindPractical: "Thực hành",
+    quizPassed: "Đạt",
+    quizNotPassed: "Chưa đạt",
+    loadingHistory: "Đang tải lịch sử học tập…",
     labsTitle: (name?: string) => (name ? `Các bài thực hành của ${name}` : "Các bài thực hành"),
     points: "điểm",
     attemptsOf: (n: number) => `${n} lần thử`,
     time: "Thời gian",
-    challenge: "Thử thách",
+    kind: "Loại",
+    challenge: "Nội dung",
     result: "Kết quả",
-    duration: "Thời lượng",
+    duration: "Chi tiết",
     seconds: (n: number) => `${n} giây`,
-    noPractice: "Chưa có lượt thực hành.",
+    noPractice: "Chưa có hoạt động học tập nào.",
     analysing: "Đang phân tích tiến độ học tập…",
     noData: "Chưa có dữ liệu tiến độ.",
     chooseStudent: "Chọn học sinh để xem tiến độ.",
@@ -78,6 +97,15 @@ const text = defineText({
     consentDone: "Progress tracking consented",
     consentMissing: "Progress tracking not consented",
     consentSaved: "Consent recorded.",
+    consentViewTerms: "View terms",
+    consentWithdraw: "Withdraw consent",
+    consentWithdrawn: "Consent withdrawn. Progress access is paused while your child's learning data stays intact.",
+    consentConfirmWithdraw: "Withdraw consent to progress tracking? Access to your child's progress will pause until you consent again.",
+    consentVersion: (v: string) => `Version: ${v}`,
+    consentCheck: "I have read and agree to the progress-tracking terms above.",
+    consentSubmit: "Confirm consent",
+    consentClose: "Close",
+    consentLoading: "Loading terms…",
     pendingTitle: "Links waiting for activation",
     pendingHint: "A link activates once your email is verified and you have consented to progress tracking.",
     linkedPending: "Code accepted. The link is pending: verify your email and consent to progress tracking.",
@@ -104,16 +132,25 @@ const text = defineText({
     labs: { circuit: "Circuit", eye: "Human eye", chemistry: "Chemical reaction" },
     scoreAttempts: (score: number, n: number) => `${score} points · ${n} ${n === 1 ? "attempt" : "attempts"}`,
     highestHint: (level: number) => `Highest help level: ${level}/4`,
-    history: "Practice history",
+    history: "Learning history (Quiz & Lab)",
+    filterAll: "All",
+    filterQuiz: "Theory quizzes",
+    filterPractical: "Lab practice",
+    kindQuiz: "Quiz",
+    kindPractical: "Lab",
+    quizPassed: "Passed",
+    quizNotPassed: "Not passed",
+    loadingHistory: "Loading learning history…",
     labsTitle: (name?: string) => (name ? `${name}'s practice labs` : "Practice labs"),
     points: "points",
     attemptsOf: (n: number) => `${n} ${n === 1 ? "attempt" : "attempts"}`,
     time: "Time",
-    challenge: "Challenge",
+    kind: "Type",
+    challenge: "Activity",
     result: "Result",
-    duration: "Duration",
+    duration: "Detail",
     seconds: (n: number) => `${n} s`,
-    noPractice: "No practice attempts yet.",
+    noPractice: "No learning activity yet.",
     analysing: "Analysing learning progress…",
     noData: "No progress data yet.",
     chooseStudent: "Choose a student to see their progress.",
@@ -124,9 +161,16 @@ const t = text();
 export function ProgressPage() {
   const user = useAuth((s) => s.user)!;
   const [searchParams] = useSearchParams();
+  const childParam = searchParams.get("child") ?? "";
   const [student, setStudent] = useState(
-    user.role === "STUDENT" ? user.id : searchParams.get("child") ?? "",
+    user.role === "STUDENT" ? user.id : childParam,
   );
+  useEffect(() => {
+    if (user.role === "PARENT" && childParam) setStudent(childParam);
+  }, [user.role, childParam]);
+  const [historyFilter, setHistoryFilter] = useState<"ALL" | "QUIZ" | "PRACTICAL">("ALL");
+  const [consentOpen, setConsentOpen] = useState(false);
+  const [consentAccepted, setConsentAccepted] = useState(false);
   const children = useQuery({
     queryKey: ["children"],
     queryFn: () => api("/children"),
@@ -136,6 +180,24 @@ export function ProgressPage() {
     queryKey: ["progress", student],
     queryFn: () => api(user.role === "PARENT" ? "/children/" + student + "/progress" : "/progress/" + student),
     enabled: !!student && user.role !== "STUDENT",
+  });
+  const activity = useQuery<Array<{
+    kind: "QUIZ" | "PRACTICAL";
+    id: string;
+    createdAt: string;
+    lessonId?: string;
+    lessonTitle?: string | null;
+    score?: number;
+    passed?: boolean;
+    challengeId?: string;
+    challengeTitle?: string;
+    labTitle?: string | null;
+    verdict?: string;
+    durationMs?: number;
+  }>>({
+    queryKey: ["child-activity", student],
+    queryFn: () => api("/children/" + student + "/activity?limit=30"),
+    enabled: !!student && user.role === "PARENT",
   });
   const queryClient = useQueryClient();
   // Each notice is the stored notification the bell shows (acc-3), so marking it here clears it there too.
@@ -168,11 +230,25 @@ export function ProgressPage() {
     await api("/auth/email/verify/request", "POST");
     setNotice(t.verifySent);
   });
+  const consentTerms = useQuery<{ purpose: string; version: string; contentHash: string; title?: string; note?: string; clauses?: string[] }>({
+    queryKey: ["parent-consent-terms"],
+    queryFn: () => api("/auth/consents/parent-child-progress"),
+    enabled: user.role === "PARENT" && consentOpen,
+  });
   const consent = useAction(async () => {
-    // The server publishes the exact consent version and hash it accepts.
-    const terms = await api<{ purpose: string; version: string; contentHash: string }>("/auth/consents/parent-child-progress");
-    await api("/auth/consents", "POST", terms);
+    const terms = consentTerms.data ?? await api<{ purpose: string; version: string; contentHash: string }>("/auth/consents/parent-child-progress");
+    await api("/auth/consents", "POST", { purpose: terms.purpose, version: terms.version, contentHash: terms.contentHash });
+    setConsentOpen(false);
+    setConsentAccepted(false);
     setNotice(t.consentSaved);
+  });
+  const withdrawConsent = useAction(async () => {
+    await api("/auth/consents/withdraw", "POST");
+    setStudent("");
+    setConsentOpen(false);
+    setNotice(t.consentWithdrawn);
+    void queryClient.invalidateQueries({ queryKey: ["children"] });
+    void queryClient.invalidateQueries({ queryKey: ["children-link-status"] });
   });
   const unlink = useAction(async (id: string) => {
     await api("/children/" + id + "/link", "DELETE");
@@ -230,7 +306,25 @@ export function ProgressPage() {
                 </li>
                 <li className={status.consent ? "is-ok" : "is-todo"}>
                   <span>{status.consent ? t.consentDone : t.consentMissing}</span>
-                  {!status.consent && <button type="button" className="pp-text-btn" disabled={consent.isPending} onClick={() => consent.mutate(undefined)}>{t.consent}</button>}
+                  <div className="pp-check-actions">
+                    <button
+                      type="button"
+                      className="pp-text-btn"
+                      onClick={() => { setConsentAccepted(false); setConsentOpen(true); }}
+                    >
+                      {status.consent ? t.consentViewTerms : t.consent}
+                    </button>
+                    {status.consent && (
+                      <button
+                        type="button"
+                        className="pp-text-btn is-danger"
+                        disabled={withdrawConsent.isPending}
+                        onClick={() => window.confirm(t.consentConfirmWithdraw) && withdrawConsent.mutate(undefined)}
+                      >
+                        {t.consentWithdraw}
+                      </button>
+                    )}
+                  </div>
                 </li>
               </ul>
             )}
@@ -259,8 +353,77 @@ export function ProgressPage() {
             </form>
             <p className="pp-note">{t.linkScope}</p>
             {notice && <p className="notice" role="status">{notice}</p>}
-            <ErrorBox error={link.error || verifyEmail.error || consent.error || unlink.error || children.error || linkStatus.error} />
+            <ErrorBox error={link.error || verifyEmail.error || consent.error || withdrawConsent.error || unlink.error || children.error || linkStatus.error} />
           </section>
+
+          {consentOpen && (
+            <Modal
+              title={consentTerms.data?.title ?? t.consent}
+              onClose={() => setConsentOpen(false)}
+            >
+              <div className="pp-consent-body">
+                {consentTerms.isLoading ? (
+                  <p className="pp-note">{t.consentLoading}</p>
+                ) : consentTerms.data ? (
+                  <>
+                    <p className="pp-note">{t.consentVersion(consentTerms.data.version)}</p>
+                    {!!consentTerms.data.clauses?.length && (
+                      <ul className="pp-consent-list">
+                        {consentTerms.data.clauses.map((clause, idx) => (
+                          <li key={idx}>{clause}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {consentTerms.data.note && <p className="pp-note">{consentTerms.data.note}</p>}
+                  </>
+                ) : null}
+                <ErrorBox error={consentTerms.error || consent.error || withdrawConsent.error} />
+                {!status?.consent ? (
+                  <>
+                    <label className="pp-consent-check">
+                      <input
+                        type="checkbox"
+                        checked={consentAccepted}
+                        onChange={(e) => setConsentAccepted(e.target.checked)}
+                      />
+                      <span>{t.consentCheck}</span>
+                    </label>
+                    <div className="pp-consent-actions">
+                      <button
+                        type="button"
+                        className="primary pp-btn"
+                        disabled={!consentAccepted || consent.isPending || consentTerms.isLoading}
+                        onClick={() => consent.mutate(undefined)}
+                      >
+                        {t.consentSubmit}
+                      </button>
+                      <button type="button" className="secondary pp-btn" onClick={() => setConsentOpen(false)}>
+                        {t.consentClose}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="pp-consent-actions">
+                    <button
+                      type="button"
+                      className="secondary pp-btn"
+                      onClick={() => setConsentOpen(false)}
+                    >
+                      {t.consentClose}
+                    </button>
+                    <button
+                      type="button"
+                      className="pp-text-btn is-danger"
+                      disabled={withdrawConsent.isPending}
+                      onClick={() => window.confirm(t.consentConfirmWithdraw) && withdrawConsent.mutate(undefined)}
+                    >
+                      {t.consentWithdraw}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </Modal>
+          )}
 
           <ErrorBox error={q.error} />
           {student && (
@@ -298,6 +461,7 @@ export function ProgressPage() {
             </section>
           )}
           {student && <HelpSeekingPanel key={student} studentId={student} />}
+          {student && <ParentCompanionPanels key={`companion-${student}`} studentId={student} />}
           {q.data ? (
             <>
               <section className="pp-section" aria-labelledby="parent-labs-title">
@@ -305,7 +469,7 @@ export function ProgressPage() {
                 <div className="pp-labs">
                   {q.data.progress.map((p: any) => (
                     <article className="pp-lab" key={p.contentId}>
-                      <h3>{t.labs[p.contentId as string] ?? p.contentId}</h3>
+                      <h3>{t.labs[p.contentId as string] ?? p.labTitle ?? p.contentId}</h3>
                       <span className={`pp-lab-state ${p.status === "completed" ? "is-done" : "is-doing"}`}>
                         {p.status === "completed" ? t.completed : t.inProgress}
                       </span>
@@ -313,44 +477,88 @@ export function ProgressPage() {
                       <div className="progress-track" role="progressbar" aria-valuenow={Math.round(p.score)} aria-valuemin={0} aria-valuemax={100}>
                         <i style={{ width: p.score + "%" }} />
                       </div>
-                      <small>{t.attemptsOf(p.attemptsCount)}. {t.highestHint(p.lastHintLevel)}</small>
+                      <small>{t.attemptsOf(p.attemptsCount)}. {t.highestHint(p.lastHintLevel ?? 0)}</small>
                     </article>
                   ))}
                 </div>
               </section>
               <section className="pp-section" aria-labelledby="parent-history-title">
-                <div className="pp-section-head"><h2 id="parent-history-title">{t.history}</h2></div>
-                {!!q.data.attempts?.length && (
-                  <div className="pp-table-wrap">
-                    <table className="pp-table">
-                      <thead>
-                        <tr>
-                          <th>{t.time}</th>
-                          <th>{t.challenge}</th>
-                          <th>{t.result}</th>
-                          <th>{t.duration}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {q.data.attempts.map((a: any) => (
-                          <tr key={a.id}>
-                            <td>{formatDateTime(a.createdAt)}</td>
-                            <td>{a.challengeId}</td>
-                            <td>
-                              <span className={`pp-result ${a.verdict === "passed" ? "is-passed" : a.verdict === "partial" ? "is-partial" : ""}`}>
-                                {verdictLabel(a.verdict)}
-                              </span>
-                            </td>
-                            <td>{t.seconds(Math.round(a.durationMs / 1000))}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                <div className="pp-section-head pp-section-head-row">
+                  <h2 id="parent-history-title">{t.history}</h2>
+                  <div className="pp-filter-group" role="tablist" aria-label={t.history}>
+                    {([
+                      ["ALL", t.filterAll],
+                      ["QUIZ", t.filterQuiz],
+                      ["PRACTICAL", t.filterPractical],
+                    ] as const).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        role="tab"
+                        aria-selected={historyFilter === value}
+                        className={`pp-filter-btn ${historyFilter === value ? "is-active" : ""}`}
+                        onClick={() => setHistoryFilter(value)}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                )}
-                {!q.data.attempts?.length && (
-                  <Empty>{t.noPractice}</Empty>
-                )}
+                </div>
+                <ErrorBox error={activity.error} />
+                {(() => {
+                  const rows = (activity.data ?? []).filter((item) => historyFilter === "ALL" || item.kind === historyFilter);
+                  if (activity.isLoading) return <ParentRowsSkeleton label={t.loadingHistory} rows={3} />;
+                  if (!rows.length) return <Empty>{t.noPractice}</Empty>;
+                  return (
+                    <div className="pp-table-wrap">
+                      <table className="pp-table">
+                        <thead>
+                          <tr>
+                            <th>{t.time}</th>
+                            <th>{t.kind}</th>
+                            <th>{t.challenge}</th>
+                            <th>{t.result}</th>
+                            <th>{t.duration}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {rows.map((a) => (
+                            <tr key={`${a.kind}-${a.id}`}>
+                              <td>{formatDateTime(a.createdAt)}</td>
+                              <td>{a.kind === "QUIZ" ? t.kindQuiz : t.kindPractical}</td>
+                              <td>
+                                {a.kind === "QUIZ" ? (
+                                  <b>{a.lessonTitle ?? a.lessonId ?? t.kindQuiz}</b>
+                                ) : (
+                                  <>
+                                    <b>{a.challengeTitle ?? a.challengeId}</b>
+                                    {a.labTitle && <small className="pp-cell-sub">{a.labTitle}</small>}
+                                  </>
+                                )}
+                              </td>
+                              <td>
+                                {a.kind === "QUIZ" ? (
+                                  <span className={`pp-result ${a.passed ? "is-passed" : "is-failed"}`}>
+                                    {a.passed ? t.quizPassed : t.quizNotPassed}
+                                  </span>
+                                ) : (
+                                  <span className={`pp-result ${a.verdict === "passed" ? "is-passed" : a.verdict === "partial" ? "is-partial" : "is-failed"}`}>
+                                    {verdictLabel(a.verdict ?? "failed")}
+                                  </span>
+                                )}
+                              </td>
+                              <td>
+                                {a.kind === "QUIZ"
+                                  ? `${Math.round(a.score ?? 0)} ${t.points}`
+                                  : t.seconds(Math.round((a.durationMs ?? 0) / 1000))}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  );
+                })()}
               </section>
             </>
           ) : q.isLoading && student ? (
